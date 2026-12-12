@@ -37,6 +37,12 @@ def startup() -> None:
     db.init_db()
 
 
+@app.get("/health")
+def health() -> dict:
+    """Liveness probe for whatever polls the API."""
+    return {"ok": True}
+
+
 def row_to_claim(row: sqlite3.Row, conn: sqlite3.Connection) -> dict:
     """Turn a claim row into the API shape, with flags from the child table."""
     flags = [

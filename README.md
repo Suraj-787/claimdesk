@@ -7,7 +7,7 @@
 ```bash
 npm install                # one-time: installs concurrently (runs everything below)
 npm run setup              # one-time: venv + pip install + npm install in both apps
-npm start                  # backend :8000 + customer :3000 + ops :3001 together
+npm start                  # backend :8000 + customer :3000 + ops :3001 together (no venv activation needed)
 ```
 
 Then open **http://localhost:3000** (customer) or **http://localhost:3001** (ops). Judges: `python3 check_practice.py http://localhost:8000` → 7/7.

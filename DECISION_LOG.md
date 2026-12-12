@@ -19,3 +19,5 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 15. 14:53: Seed DOCS_PENDING claims showed no missing documents because they have no stored decision. Missing documents are now computed from B1 every time.
 16. 15:08: PO review: new claims were at the bottom of the queue. Kept "needs action" as oldest-waiting first (that's SLA priority) but made the other views newest first, with a "new" badge.
 17. 15:08: PO review: a reload mid-filing lost all answers. The draft now saves to the browser as you go, because a stressed customer on a phone shouldn't have to start over.
+18. 15:14: Run steps are npm install → npm run setup → npm start, so the judges need only 3 commands, and concurrently starts the backend and both apps together.
+19. 15:20: Testing the README in a fresh terminal showed npm start depended on an activated venv. The start script now calls .venv/bin/uvicorn directly.

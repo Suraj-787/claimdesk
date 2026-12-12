@@ -31,9 +31,10 @@ export default function Preview({ lookup, onSubmitted, onBack }) {
   if (!result) return <Shell title="Working out your estimate…"><p className="text-sm text-stone-500">One moment.</p></Shell>
 
   const d = result.decision
-  const ncb = d.ncb_at_stake_inr
+  // Only R6's own outcome earns the "think it over" card. Showing it on a
+  // claim the engine excluded (or any other status) would leak a rejection.
+  const ncbWarning = result.status === 'CUSTOMER_CONFIRMATION_PENDING'
   const payout = result.estimated_payable_inr
-  const ncbWarning = ncb > 0 && payout < ncb
 
   return (
     <Shell
@@ -89,9 +90,9 @@ export default function Preview({ lookup, onSubmitted, onBack }) {
               <Badge tone="amber">Think it over</Badge>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-stone-700">
-              Claiming now would <strong>cost you your {inr(ncb)} no-claim discount</strong> at renewal —
+              Claiming now would <strong>cost you your {inr(d.ncb_at_stake_inr)} no-claim discount</strong> at renewal —
               more than this claim pays out ({inr(payout)}). Many customers in this situation pay for
-              small repairs themselves and keep their discount. It's your choice; we'll proceed either way.
+              small repairs themselves and keep their discount. It's your choice; you can decide after submitting.
             </p>
           </Card>
         )}

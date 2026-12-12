@@ -25,6 +25,11 @@ export default function Track({ claimId, lookup, onHome }) {
 
   // Fallback copy keeps internal status names from ever reaching the customer.
   const copy = STATUS_COPY[claim.status] || { now: 'Our team is reviewing your claim', next: 'We\'ll update you as soon as there\'s a decision.' }
+
+  async function decide(proceed) {
+    await api.customerDecision(claim.claim_id, proceed)
+    setClaim(await api.claim(claimId))
+  }
   const missing = claim.decision?.missing_documents || []
   const payout = claim.approved_amount_inr || claim.estimated_payable_inr
 
@@ -58,6 +63,28 @@ export default function Track({ claimId, lookup, onHome }) {
           <p className="mt-4 font-medium">{copy.now}</p>
           {copy.next && <p className="mt-1 text-sm leading-relaxed text-stone-600">{copy.next}</p>}
         </Card>
+
+        {/* R6: the customer decides whether claiming is worth it */}
+        {claim.status === 'CUSTOMER_CONFIRMATION_PENDING' && (
+          <Card>
+            <p className="font-medium">Your decision is needed</p>
+            <p className="mt-1 text-sm leading-relaxed text-stone-600">
+              This claim would pay {inr(claim.estimated_payable_inr)}, but your no-claim discount
+              worth {inr(claim.decision?.ncb_at_stake_inr)} would reset at renewal if we pay it.
+              You choose what happens.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button onClick={() => decide(true)}
+                className="flex-1 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-medium text-white active:bg-emerald-800">
+                Go ahead with my claim
+              </button>
+              <button onClick={() => decide(false)}
+                className="flex-1 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 active:bg-stone-100">
+                I'll pay myself, withdraw
+              </button>
+            </div>
+          </Card>
+        )}
 
         {/* What we need from you — tick off as they find each document.
             Per PO: this acknowledges receipt and logs it, but does NOT
@@ -119,7 +146,7 @@ export default function Track({ claimId, lookup, onHome }) {
 
 function Message({ msg }) {
   const copy = {
-    ACK: `We've received your claim and it's in our system. Reference: your claim number.`,
+    ACK: `We've received your claim (${msg.claim_id}) and it's in our system. Our team takes it from here.`,
     DOCS_MISSING: `We still need: ${msg.payload.missing_documents?.join(', ').toLowerCase() || 'some documents'}. You can share them whenever you're ready.`,
     DOCS_RECEIVED: `Thanks — we've noted that you have: ${msg.payload.documents?.join(', ').toLowerCase() || 'your documents'}. Our team will pick it up from here.`,
     APPROVED: `Good news — your claim is approved for ${inr(msg.payload.amount_inr)}. Your garage can start the repair.`,

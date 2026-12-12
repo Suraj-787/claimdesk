@@ -49,7 +49,8 @@ export default function FileClaim({ lookup, onPreview }) {
       policy_no: lookup.policy.policy_no,
       claim_type: type,
       incident_date: date,
-      reported_at: new Date().toISOString().slice(0, 19),
+      // reported_at is set by the backend (IST) — the customer's phone clock
+      // can't be trusted and the rules require one consistent clock.
       garage_id: garageId,
       description: description || 'Filed from the customer app.',
       declarations: {

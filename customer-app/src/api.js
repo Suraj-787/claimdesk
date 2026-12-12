@@ -18,6 +18,7 @@ export const api = {
   claim: (id) => fetch(`${BASE}/api/claims/${id}`).then(r => r.json()),
   myClaims: (policy_no) => fetch(`${BASE}/api/claims?policy_no=${policy_no}`).then(r => r.json()),
   markDocs: (id, received) => call(`/api/claims/${id}/documents`, { received }),
+  customerDecision: (id, proceed) => call(`/api/claims/${id}/customer-decision`, { proceed }),
 }
 
 export const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')

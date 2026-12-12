@@ -72,8 +72,12 @@ def row_to_claim(row: sqlite3.Row, conn: sqlite3.Connection) -> dict:
 
 
 def now_ist() -> datetime:
-    """The brief's clock is IST; data timestamps carry no suffix, so parse naively."""
-    return datetime.now()
+    """Every stored timestamp is naive IST (no suffix), per the brief.
+
+    datetime.now() alone would follow the server's timezone — this pins IST
+    (+05:30) so the data is correct even if the machine runs in UTC.
+    """
+    return datetime.utcnow() + timedelta(hours=5, minutes=30)
 
 
 def is_sla_breach(row: sqlite3.Row, now: datetime) -> bool:
@@ -196,7 +200,7 @@ def update_status(claim_id: str, body: dict) -> dict:
         conn.close()
         raise HTTPException(status_code=404, detail="Claim not found")
     old_status = row["status"]
-    at = datetime.now().isoformat(timespec="seconds")
+    at = now_ist().isoformat(timespec="seconds")
 
     conn.execute("UPDATE claims SET status = ?, status_updated_at = ? WHERE claim_id = ?",
                  (new_status, at, claim_id))
@@ -211,6 +215,11 @@ def update_status(claim_id: str, body: dict) -> dict:
         notifications.append("APPROVED")
     if old_status == "REJECT_RECOMMENDED" and new_status == "REJECTED":
         # The human confirmation is what sends the rejection message (B4).
+        _outbox(conn, claim_id, "customer", "REJECTED", {"note": note}, at)
+        notifications.append("REJECTED")
+    elif new_status == "REJECTED" and old_status in ("MANUAL_REVIEW", "SENIOR_REVIEW", "CUSTOMER_CONFIRMATION_PENDING"):
+        # A human rejection always tells the customer — the engine is the only
+        # thing that must stay silent. The note is the reason they receive.
         _outbox(conn, claim_id, "customer", "REJECTED", {"note": note}, at)
         notifications.append("REJECTED")
 
@@ -232,11 +241,65 @@ def add_note(claim_id: str, body: dict) -> dict:
     if conn.execute("SELECT 1 FROM claims WHERE claim_id = ?", (claim_id,)).fetchone() is None:
         conn.close()
         raise HTTPException(status_code=404, detail="Claim not found")
-    at = datetime.now().isoformat(timespec="seconds")
+    at = now_ist().isoformat(timespec="seconds")
     _audit(conn, claim_id, f"ops:{body.get('actor') or 'ops'}", "NOTE", note, at)
     conn.commit()
     conn.close()
     return {"claim_id": claim_id, "at": at}
+
+
+@app.post("/api/claims/{claim_id}/customer-decision")
+def customer_decision(claim_id: str, body: dict) -> dict:
+    """R6 outcome: the customer decides whether claiming is worth it.
+
+    proceed → triage continues from R7 (fast track if it fits, else R8),
+    with the matching notification. withdraw → WITHDRAWN, payout 0.
+    Both are audited. Per PO.
+    """
+    if "proceed" not in body:
+        raise HTTPException(status_code=400, detail="Missing proceed: true or false.")
+    conn = db.get_conn()
+    row = conn.execute("SELECT status, estimated_payable_inr FROM claims WHERE claim_id = ?",
+                       (claim_id,)).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Claim not found")
+    if row["status"] != "CUSTOMER_CONFIRMATION_PENDING":
+        conn.close()
+        raise HTTPException(status_code=400, detail="This claim is not waiting for the customer's decision.")
+    at = now_ist().isoformat(timespec="seconds")
+
+    if body["proceed"]:
+        # Continue triage from R7 only: R1-R6 already ran and R6 matched.
+        # R5's flags were checked before R6 matched, so they're done.
+        payout = row["estimated_payable_inr"] or 0
+        garage = conn.execute("SELECT network FROM garages g JOIN claims c ON g.garage_id = c.garage_id WHERE c.claim_id = ?",
+                              (claim_id,)).fetchone()
+        if payout <= engine.FAST_TRACK_LIMIT and garage and garage["network"]:
+            new_status, template = "FAST_TRACK_APPROVED", "APPROVED"
+            payload = {"amount_inr": payout}
+        else:
+            new_status, template = "MANUAL_REVIEW", "MANUAL_REVIEW"
+            payload = {}
+        conn.execute("UPDATE claims SET status = ?, status_updated_at = ? WHERE claim_id = ?",
+                     (new_status, at, claim_id))
+        _outbox(conn, claim_id, "customer", template, payload, at)
+        _audit(conn, claim_id, "customer", "STATUS_CHANGE",
+               f"Customer chose to go ahead → {new_status}", at,
+               from_status="CUSTOMER_CONFIRMATION_PENDING", to_status=new_status)
+        result = {"claim_id": claim_id, "status": new_status}
+    else:
+        conn.execute("UPDATE claims SET status = 'WITHDRAWN', estimated_payable_inr = 0, status_updated_at = ? WHERE claim_id = ?",
+                     (at, claim_id))
+        _outbox(conn, claim_id, "customer", "WITHDRAWN", {}, at)
+        _audit(conn, claim_id, "customer", "STATUS_CHANGE",
+               "Customer chose to pay for the repair themselves — claim withdrawn, NCB preserved",
+               at, from_status="CUSTOMER_CONFIRMATION_PENDING", to_status="WITHDRAWN")
+        result = {"claim_id": claim_id, "status": "WITHDRAWN"}
+
+    conn.commit()
+    conn.close()
+    return result
 
 
 @app.patch("/api/claims/{claim_id}/payout")
@@ -255,7 +318,7 @@ def override_payout(claim_id: str, body: dict) -> dict:
     if row is None:
         conn.close()
         raise HTTPException(status_code=404, detail="Claim not found")
-    at = datetime.now().isoformat(timespec="seconds")
+    at = now_ist().isoformat(timespec="seconds")
     old = row["estimated_payable_inr"]
     old_s = f"₹{old:,}" if old is not None else "no estimate (seed claim)"
     conn.execute("UPDATE claims SET estimated_payable_inr = ? WHERE claim_id = ?",
@@ -286,7 +349,7 @@ def mark_documents(claim_id: str, body: dict) -> dict:
     have = json.loads(row["documents_submitted_json"])
     added = [d for d in received if d not in have]
     if added:
-        at = datetime.now().isoformat(timespec="seconds")
+        at = now_ist().isoformat(timespec="seconds")
         conn.execute("UPDATE claims SET documents_submitted_json = ? WHERE claim_id = ?",
                      (json.dumps(have + added), claim_id))
         # Per PO: acknowledge + log, but NO re-triage — ops moves it forward.
@@ -361,6 +424,7 @@ async def preview_claim(request: Request) -> dict:
     claim = {k: body.get(k, "" if k == "description" else [])
              for k in ("claim_type", "incident_date", "reported_at", "description",
                        "declarations", "documents_submitted", "estimate")}
+    normalize_reported_at(claim)
     ctx = engine_context(conn, policy, claim, "__preview__")
     conn.close()
     result = engine.decide(claim, policy, garage, ctx)
@@ -426,7 +490,7 @@ async def admin_reset(body: ResetBody | None = None) -> dict:
     # Silences the background SLA thread for 10 minutes so a real-clock sweep
     # can never fire between the judges' reset and their on-demand run-sla.
     global _last_reset_at
-    _last_reset_at = datetime.now()
+    _last_reset_at = now_ist()
     return {"status": "reset"}
 
 
@@ -434,7 +498,7 @@ async def admin_reset(body: ResetBody | None = None) -> dict:
 def run_sla_endpoint(body: dict | None = None) -> dict:
     """B5 SLA job. Body {"now": "..."} freezes the clock (judges' script);
     without it, the job runs against the current IST time."""
-    now = (body or {}).get("now") or datetime.now().isoformat(timespec="seconds")
+    now = (body or {}).get("now") or now_ist().isoformat(timespec="seconds")
     actions = sla.run_sla(now)
     return {"actions": actions}
 
@@ -450,10 +514,10 @@ def _sla_thread() -> None:
     def loop():
         while True:
             time.sleep(300)
-            if (datetime.now() - _last_reset_at).total_seconds() < 600:
+            if (now_ist() - _last_reset_at).total_seconds() < 600:
                 continue
             try:
-                sla.run_sla(datetime.now())
+                sla.run_sla(now_ist())
             except Exception:  # noqa: BLE001 — a background job must never kill the app
                 pass
     threading.Thread(target=loop, daemon=True).start()
@@ -462,6 +526,14 @@ def _sla_thread() -> None:
 @app.on_event("startup")
 def start_sla_thread() -> None:
     _sla_thread()
+
+
+def normalize_reported_at(claim: dict) -> None:
+    """The backend is the clock. If reported_at is missing or not a string
+    (the app omits it; the loose body defaults gave it [] before), stamp it
+    with the current IST time."""
+    if not isinstance(claim.get("reported_at"), str) or not claim["reported_at"]:
+        claim["reported_at"] = now_ist().isoformat(timespec="seconds")
 
 
 def engine_context(conn: sqlite3.Connection, policy: dict, claim: dict, claim_id: str) -> dict:
@@ -508,7 +580,9 @@ async def create_claim(request: Request) -> dict:
     Response carries exactly the contract fields plus rule_id and reason.
     """
     body = await request.json()
-    for field in ("policy_no", "claim_type", "incident_date", "reported_at", "garage_id"):
+    # reported_at is NOT required: the backend is the clock (IST) when the
+    # caller doesn't send one. The judges' script does send it.
+    for field in ("policy_no", "claim_type", "incident_date", "garage_id"):
         if not body.get(field):
             raise HTTPException(status_code=400, detail=f"Missing field: {field}")
 
@@ -517,6 +591,9 @@ async def create_claim(request: Request) -> dict:
     claim = {k: body.get(k, "" if k == "description" else [])
              for k in ("claim_type", "incident_date", "reported_at", "description",
                        "declarations", "documents_submitted", "estimate")}
+    # The backend is the clock (IST, no suffix) whenever the caller doesn't
+    # send a proper timestamp — the judges' script does, the app doesn't.
+    normalize_reported_at(claim)
     claim_id = body.get("claim_id") or next_claim_id(conn)
     ctx = engine_context(conn, policy, claim, claim_id)
 

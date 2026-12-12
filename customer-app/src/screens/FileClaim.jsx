@@ -24,7 +24,7 @@ const BLANK = {
   alcohol: null, commercial: null, garageId: '', docs: [], lines: [],
 }
 
-export default function FileClaim({ lookup, savedState, onChange, onBack }) {
+export default function FileClaim({ lookup, savedState, onChange, onPreview, onBack }) {
   const [state, setState] = useState(savedState || BLANK)
   const { step, type, date, description, cause, licenced, alcohol,
           commercial, garageId, docs, lines } = state

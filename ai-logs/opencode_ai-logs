@@ -11,7 +11,7 @@
     "cost": 0,
     "tokens": {
       "input": 862276,
-      "output": 112481,
+      "output": 112481, 
       "reasoning": 51793,
       "cache": {
         "read": 30179584,

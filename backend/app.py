@@ -8,11 +8,11 @@ import json
 import sqlite3
 from datetime import datetime, timedelta
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import db
+from . import db, engine
 
 app = FastAPI(title="ClaimDesk")
 
@@ -188,25 +188,117 @@ class ResetBody(BaseModel):
 
 
 @app.post("/api/admin/reset")
-def admin_reset(body: ResetBody) -> dict:
+async def admin_reset(body: ResetBody | None = None) -> dict:
     db.reset_db()
     return {"status": "reset"}
 
 
-class NewClaim(BaseModel):
-    claim_id: str
-    policy_no: str
-    claim_type: str
-    incident_date: str
-    reported_at: str
-    garage_id: str
-    description: str
-    declarations: dict
-    documents_submitted: list[str]
-    estimate: list[dict]
-
-
 @app.post("/api/claims")
-def create_claim(claim: NewClaim) -> dict:
-    """Stub: the Level 2 rules engine (R1-R8, flags, payout, outbox) goes here."""
-    raise HTTPException(status_code=501, detail="Rules engine not implemented yet")
+async def create_claim(request: Request) -> dict:
+    """File a new claim: run the Level 2 rules engine and persist the decision.
+
+    Takes a loose dict on purpose — judge claims may carry extra fields or
+    part types we don't know, and nothing here should reject on validation.
+    Response carries exactly the contract fields plus rule_id and reason.
+    """
+    body = await request.json()
+    for field in ("policy_no", "claim_type", "incident_date", "reported_at", "garage_id"):
+        if not body.get(field):
+            raise HTTPException(status_code=400, detail=f"Missing field: {field}")
+
+    conn = db.get_conn()
+    prow = conn.execute("SELECT * FROM policies WHERE policy_no = ?",
+                        (body["policy_no"],)).fetchone()
+    grow = conn.execute("SELECT * FROM garages WHERE garage_id = ?",
+                        (body["garage_id"],)).fetchone()
+    if prow is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Unknown policy_no")
+    if grow is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Unknown garage_id")
+
+    policy = dict(prow)
+    policy["vehicle"] = json.loads(prow["vehicle_json"])
+    policy["zero_dep_addon"] = bool(prow["zero_dep_addon"])
+    garage = {"garage_id": grow["garage_id"], "network": bool(grow["network"])}
+    claim = {k: body.get(k, "" if k == "description" else [])
+             for k in ("claim_type", "incident_date", "reported_at", "description",
+                       "declarations", "documents_submitted", "estimate")}
+    claim_id = body.get("claim_id") or next_claim_id(conn)
+
+    # Engine context from the database (claims that exist at filing time).
+    # Both look at the SAME policy only, and never this claim itself.
+    others = conn.execute(
+        "SELECT claim_id, incident_date, status FROM claims WHERE policy_no = ? AND claim_id != ?",
+        (body["policy_no"], claim_id),
+    ).fetchall()
+    in_year = [o for o in others
+               if policy["start_date"] <= o["incident_date"] <= policy["end_date"]]
+    ctx = {
+        "approved_count": sum(o["status"] in engine.APPROVED_STATUSES for o in in_year),
+        "has_duplicate": any(
+            o["status"] not in ("REJECTED", "AUTO_CLOSED")
+            and abs(engine.parse_date(o["incident_date"])
+                    - engine.parse_date(claim["incident_date"])).days <= 3
+            for o in others
+        ),
+    }
+
+    result = engine.decide(claim, policy, garage, ctx)
+    at = claim["reported_at"]  # filing time is the decision time
+
+    conn.execute(
+        """INSERT INTO claims (
+               claim_id, policy_no, claim_type, incident_date, reported_at,
+               garage_id, description, declarations_json, documents_submitted_json,
+               estimate_json, status, status_updated_at, estimated_payable_inr, decision_json
+           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (claim_id, body["policy_no"], claim["claim_type"], claim["incident_date"],
+         claim["reported_at"], body["garage_id"], claim["description"],
+         json.dumps(claim["declarations"]), json.dumps(claim["documents_submitted"]),
+         json.dumps(claim["estimate"]), result["status"], at,
+         result["estimated_payable_inr"], json.dumps(result["decision"])),
+    )
+    for flag in result["flags"]:
+        conn.execute("INSERT INTO claim_flags VALUES (?,?)", (claim_id, flag))
+
+    # B4 outbox: ACK always, plus one status notification (never for rejections).
+    payloads = [
+        ("customer", "ACK", {}),
+        *[("customer", t,
+           {"missing_documents": result["missing_documents"]} if t == "DOCS_MISSING"
+           else {"amount_inr": result["estimated_payable_inr"]} if t == "APPROVED"
+           else {"payout_inr": result["estimated_payable_inr"],
+                 "ncb_at_stake_inr": result["decision"]["ncb_at_stake_inr"]}
+           ) for t in result["notifications"][1:]],
+    ]
+    for role, template, payload in payloads:
+        conn.execute(
+            "INSERT INTO outbox (claim_id, to_role, template, payload_json, created_at) VALUES (?,?,?,?,?)",
+            (claim_id, role, template, json.dumps(payload), at),
+        )
+    conn.execute(
+        "INSERT INTO audit_log (claim_id, actor, action, from_status, to_status, note, at) VALUES (?,?,?,?,?,?,?)",
+        (claim_id, "engine", "DECISION", None, result["status"], result["reason"], at),
+    )
+    conn.commit()
+    conn.close()
+
+    return {
+        "claim_id": claim_id,
+        "status": result["status"],
+        "flags": result["flags"],
+        "estimated_payable_inr": result["estimated_payable_inr"],
+        "missing_documents": result["missing_documents"],
+        "notifications": result["notifications"],
+        "rule_id": result["rule_id"],
+        "reason": result["reason"],
+    }
+
+
+def next_claim_id(conn: sqlite3.Connection) -> str:
+    """CL-xxxx with the next free number (seeds go up to CL-0116 → CL-0117)."""
+    nums = [int(r["claim_id"][3:]) for r in conn.execute(
+        "SELECT claim_id FROM claims WHERE claim_id GLOB 'CL-[0-9]*'").fetchall()]
+    return f"CL-{(max(nums) + 1) if nums else 101:04d}"

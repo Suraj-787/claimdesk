@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { api } from './api'
 import Lookup from './screens/Lookup'
+import Home from './screens/Home'
 import FileClaim from './screens/FileClaim'
 import Preview from './screens/Preview'
 import Track from './screens/Track'
 
 // One screen at a time. The stressed customer should never see more than
-// one decision on screen: find → file → preview → track.
+// one decision on screen: find → home → file → preview → track.
 export default function App() {
   const [screen, setScreen] = useState('lookup')
   const [lookup, setLookup] = useState(null) // policy + vehicle + garages
@@ -15,8 +16,23 @@ export default function App() {
   if (screen === 'lookup')
     return (
       <Lookup
-        onFound={(data) => { setLookup(data); setScreen('file') }}
+        onFound={(data) => {
+          // Returning customers with claims get a home screen; a customer
+          // with no claims goes straight into filing (nothing to track).
+          if (data.myClaims?.length) setScreen('home')
+          else setScreen('file')
+          setLookup(data)
+        }}
         onTrack={(id) => { setClaimId(id); setScreen('track') }}
+      />
+    )
+
+  if (screen === 'home')
+    return (
+      <Home
+        lookup={lookup}
+        onTrack={(id) => { setClaimId(id); setScreen('track') }}
+        onFile={() => setScreen('file')}
       />
     )
 

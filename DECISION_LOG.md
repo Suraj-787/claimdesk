@@ -15,3 +15,4 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 11. 14:28: The end-to-end test caught a preview crash. The CORS error was misleading; the server traceback showed reported_at arriving as a list. Now the backend always sets reported_at itself.
 12. 14:33: Root cause of the preview crash: missing fields defaulted to [] and only submit stamped reported_at. One normalize helper now feeds both preview and submit.
 13. 14:37: Verified the full loop. A ₹2,500 claim against ₹4,000 NCB triggered the advisory, the customer chose to proceed, R7 fast-tracked it, and ops sees it with the NCB_ADVISORY flag kept as history.
+14. 14:48: Testing showed returning customers couldn't reach their existing claims, because lookup went straight into filing. Added a "your claims" home screen after lookup.

@@ -1,0 +1,11 @@
+{
+  "name": "claimdesk",
+  "private": true,
+  "scripts": {
+    "setup": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && npm install --prefix customer-app && npm install --prefix ops-app",
+    "start": "concurrently -n backend,customer,ops -c green,cyan,violet \"uvicorn backend.app:app --port 8000\" \"npm run dev --prefix customer-app\" \"npm run dev --prefix ops-app\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}

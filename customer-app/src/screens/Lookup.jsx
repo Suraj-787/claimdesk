@@ -16,8 +16,8 @@ export default function Lookup({ onFound, onTrack }) {
     setError('')
     try {
       const data = await api.lookup(policyNo, regNo)
-      // Gentle offer: if this policy already has claims, let them track one.
       const mine = await api.myClaims(data.policy.policy_no)
+      data.myClaims = mine.claims // the home screen lists these, newest first
       setMyClaims(mine.claims)
       onFound(data)
     } catch (e) {

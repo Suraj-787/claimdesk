@@ -9,6 +9,12 @@ export default function Track({ claimId, lookup, onHome }) {
 
   useEffect(() => {
     api.claim(claimId).then(setClaim)
+    // Ops moves claims forward while the customer watches; pick it up
+    // every 15s without a reload. Stops when the tab is hidden.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') api.claim(claimId).then(setClaim)
+    }, 15000)
+    return () => clearInterval(t)
   }, [claimId])
 
   async function confirmDoc(doc) {
@@ -39,7 +45,7 @@ export default function Track({ claimId, lookup, onHome }) {
     { label: 'Being checked', done: !['DOCS_PENDING'].includes(claim.status) },
     // REJECT_RECOMMENDED is NOT an end state for the customer: a human still
     // has to confirm it, so the "Decision" stage only lights up for real outcomes.
-    { label: 'Decision', done: ['FAST_TRACK_APPROVED', 'APPROVED', 'SETTLED', 'AUTO_CLOSED', 'WITHDRAWN'].includes(claim.status) },
+    { label: 'Decision', done: ['FAST_TRACK_APPROVED', 'APPROVED', 'SETTLED', 'AUTO_CLOSED', 'WITHDRAWN', 'REJECTED'].includes(claim.status) },
     { label: 'Money paid', done: ['SETTLED'].includes(claim.status) },
   ]
 
@@ -110,8 +116,28 @@ export default function Track({ claimId, lookup, onHome }) {
           </Card>
         )}
 
+        {/* A human-confirmed rejection is a decision: kind, with the reason we gave ops.
+            Only REJECT_RECOMMENDED stays "reviewing" — REJECTED is final and shown. */}
+        {claim.status === 'REJECTED' && (
+          <Card>
+            <p className="font-medium">We're unable to approve this claim</p>
+            <p className="mt-1 text-sm leading-relaxed text-stone-600">
+              After a full review, we can't pay this particular claim under the terms of your policy.
+              This doesn't affect the rest of your cover, and your no-claim bonus is untouched.
+            </p>
+            {claim.audit_log?.filter((a) => a.to_status === 'REJECTED' && a.note).slice(-1).map((a) => (
+              <p key={a.id} className="mt-2 rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-600">
+                Reason from our team: {a.note}
+              </p>
+            ))}
+            <p className="mt-2 text-sm text-stone-500">
+              If something doesn't look right, call our helpline and we'll gladly take another look.
+            </p>
+          </Card>
+        )}
+
         {/* Decision so far — never shown while a rejection is only recommended */}
-        {payout != null && !['REJECT_RECOMMENDED'].includes(claim.status) && (
+        {payout != null && !['REJECT_RECOMMENDED', 'REJECTED'].includes(claim.status) && (
           <Card>
             <p className="text-sm text-stone-500">Estimated payout so far</p>
             <p className="text-2xl font-semibold text-emerald-800">{inr(payout)}</p>

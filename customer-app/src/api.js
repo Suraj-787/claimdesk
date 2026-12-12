@@ -60,6 +60,7 @@ export const STATUS_COPY = {
   FAST_TRACK_APPROVED: { now: 'Approved', next: 'Your garage can start the repair. Payment goes directly to network garages.' },
   APPROVED: { now: 'Approved', next: 'Your garage can start the repair. Payment goes directly to network garages.' },
   SETTLED: { now: 'Settled', next: 'This claim is complete. The payment has been made.' },
+  REJECTED: { now: 'We\'re unable to approve this claim', next: 'After a full review, this claim can\'t be paid under your policy terms. The reason is below — and if it doesn\'t look right, call us and we\'ll take another look.' },
   AUTO_CLOSED: { now: 'Closed', next: 'The claim was closed because documents didn\'t arrive in time. You can call us to reopen it.' },
   WITHDRAWN: { now: 'Withdrawn', next: 'You chose not to go ahead. Your no-claim bonus is safe.' },
 }

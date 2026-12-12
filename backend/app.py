@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-import db
+from . import db
 
 app = FastAPI(title="ClaimDesk")
 
@@ -66,29 +66,29 @@ def row_to_claim(row: sqlite3.Row, conn: sqlite3.Connection) -> dict:
     }
 
 
-def sla_alert_cutoff(alerts_sent: int) -> timedelta:
-    """PO answer: alert at 48h, then exponential backoff since the last alert."""
-    return timedelta(hours=48 * (2 ** alerts_sent))  # 48h, 96h, 192h ...
-
-
 def now_ist() -> datetime:
     """The brief's clock is IST; data timestamps carry no suffix, so parse naively."""
     return datetime.now()
 
 
-def is_sla_breach(row: sqlite3.Row, now: datetime) -> bool:
-    """SLA breach is derived, not stored.
+def sla_alert_interval(alerts_sent: int) -> timedelta:
+    """PO answer: alerts back off exponentially — 48h, 96h, 192h since the last alert.
 
-    S3 (48h after status_updated_at) escalates via backoff: each already-sent
-    alert doubles the wait before the next one is due.
+    Used only by the SLA job (sla.py) to decide when the NEXT alert is due.
+    It has nothing to do with whether a claim counts as breached.
+    """
+    return timedelta(hours=48 * (2 ** alerts_sent))
+
+
+def is_sla_breach(row: sqlite3.Row, now: datetime) -> bool:
+    """Breach = MANUAL_REVIEW/SENIOR_REVIEW for more than 48h since status_updated_at.
+
+    Derived, not stored, and it stays breached until someone acts on the claim —
+    sent alerts do not clear it.
     """
     if row["status"] not in ("MANUAL_REVIEW", "SENIOR_REVIEW"):
         return False
-    since_update = now - datetime.fromisoformat(row["status_updated_at"])
-    if row["last_sla_alert_at"] is None:
-        return since_update > sla_alert_cutoff(row["sla_alerts_sent"])
-    since_alert = now - datetime.fromisoformat(row["last_sla_alert_at"])
-    return since_alert > sla_alert_cutoff(row["sla_alerts_sent"])
+    return now - datetime.fromisoformat(row["status_updated_at"]) > timedelta(hours=48)
 
 
 @app.get("/api/claims")

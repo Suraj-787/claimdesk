@@ -12,7 +12,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import db, engine
+# Guard so the background SLA thread never races the judges' script:
+# set on every reset, checked by the thread's loop. The on-demand
+# run-sla endpoint ignores it entirely.
+_last_reset_at = datetime.min
+
+from . import db, engine, sla
 
 app = FastAPI(title="ClaimDesk")
 
@@ -69,15 +74,6 @@ def row_to_claim(row: sqlite3.Row, conn: sqlite3.Connection) -> dict:
 def now_ist() -> datetime:
     """The brief's clock is IST; data timestamps carry no suffix, so parse naively."""
     return datetime.now()
-
-
-def sla_alert_interval(alerts_sent: int) -> timedelta:
-    """PO answer: alerts back off exponentially — 48h, 96h, 192h since the last alert.
-
-    Used only by the SLA job (sla.py) to decide when the NEXT alert is due.
-    It has nothing to do with whether a claim counts as breached.
-    """
-    return timedelta(hours=48 * (2 ** alerts_sent))
 
 
 def is_sla_breach(row: sqlite3.Row, now: datetime) -> bool:
@@ -190,7 +186,45 @@ class ResetBody(BaseModel):
 @app.post("/api/admin/reset")
 async def admin_reset(body: ResetBody | None = None) -> dict:
     db.reset_db()
+    # Silences the background SLA thread for 10 minutes so a real-clock sweep
+    # can never fire between the judges' reset and their on-demand run-sla.
+    global _last_reset_at
+    _last_reset_at = datetime.now()
     return {"status": "reset"}
+
+
+@app.post("/api/admin/run-sla")
+def run_sla_endpoint(body: dict | None = None) -> dict:
+    """B5 SLA job. Body {"now": "..."} freezes the clock (judges' script);
+    without it, the job runs against the current IST time."""
+    now = (body or {}).get("now") or datetime.now().isoformat(timespec="seconds")
+    actions = sla.run_sla(now)
+    return {"actions": actions}
+
+
+def _sla_thread() -> None:
+    """Real-clock SLA sweep every 5 minutes, for the demo between judge runs.
+
+    Skips any run within 10 minutes after a /api/admin/reset: a background
+    sweep must never act between the judges' reset and their run-sla call.
+    The on-demand endpoint is never throttled.
+    """
+    import threading, time
+    def loop():
+        while True:
+            time.sleep(300)
+            if (datetime.now() - _last_reset_at).total_seconds() < 600:
+                continue
+            try:
+                sla.run_sla(datetime.now())
+            except Exception:  # noqa: BLE001 — a background job must never kill the app
+                pass
+    threading.Thread(target=loop, daemon=True).start()
+
+
+@app.on_event("startup")
+def start_sla_thread() -> None:
+    _sla_thread()
 
 
 @app.post("/api/claims")

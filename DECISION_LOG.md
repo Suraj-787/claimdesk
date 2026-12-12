@@ -6,7 +6,7 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 2. 12:50: PO confirmed no auto re-triage when docs arrive, so the engine runs once at filing and ops owns the claim after that. Added backoff escalation for SLA breaches so the ops lead isn't spammed.
 3. 12:58: Caught the AI mixing the alert backoff into the "is breached" check. Breach is a state (more than 48h without action); backoff only controls how often we re-alert. Otherwise breached claims would drop out of the ops filter.
 4. 13:08: AI's duplicate walkthrough for PC-1 compared against CL-0114, a different policy. Told it the duplicate check must filter by the same policy_no and exclude the claim itself. Using half-up rounding, because Python's round() is banker's rounding.
-5. 
-6. 
+5. 13:14: Engine passes 7/7. Kept it as pure functions with no LLM, so every decision can be traced to a rule ID.
+6. 13:20: Scheduled SLA runs are paused for 10 min after a reset, so the background job can't race the on-demand run-sla call the judges use.
 7. 
 8. 

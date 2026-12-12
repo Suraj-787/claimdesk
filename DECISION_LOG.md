@@ -17,3 +17,5 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 13. 14:37: Verified the full loop. A ₹2,500 claim against ₹4,000 NCB triggered the advisory, the customer chose to proceed, R7 fast-tracked it, and ops sees it with the NCB_ADVISORY flag kept as history.
 14. 14:48: Testing showed returning customers couldn't reach their existing claims, because lookup went straight into filing. Added a "your claims" home screen after lookup.
 15. 14:53: Seed DOCS_PENDING claims showed no missing documents because they have no stored decision. Missing documents are now computed from B1 every time.
+16. 15:08: PO review: new claims were at the bottom of the queue. Kept "needs action" as oldest-waiting first (that's SLA priority) but made the other views newest first, with a "new" badge.
+17. 15:08: PO review: a reload mid-filing lost all answers. The draft now saves to the browser as you go, because a stressed customer on a phone shouldn't have to start over.

@@ -16,20 +16,26 @@ const CAUSES = [
   { id: 'other', label: 'Something else' },
 ]
 
-// Screen 2: file the claim, one small step at a time.
 // Steps: what happened → when → circumstances → garage → documents → estimate.
-export default function FileClaim({ lookup, onPreview }) {
-  const [step, setStep] = useState(0)
-  const [type, setType] = useState('')
-  const [date, setDate] = useState('')
-  const [description, setDescription] = useState('')
-  const [cause, setCause] = useState('')
-  const [licenced, setLicenced] = useState(null)
-  const [alcohol, setAlcohol] = useState(null)
-  const [commercial, setCommercial] = useState(null)
-  const [garageId, setGarageId] = useState('')
-  const [docs, setDocs] = useState([]) // documents the customer HAS
-  const [lines, setLines] = useState([]) // repair estimate, optional
+// All answers live in one `state` object, reported to App.jsx on every change
+// so a reload mid-filing resumes exactly where the customer left off.
+const BLANK = {
+  step: 0, type: '', date: '', description: '', cause: '', licenced: null,
+  alcohol: null, commercial: null, garageId: '', docs: [], lines: [],
+}
+
+export default function FileClaim({ lookup, savedState, onChange, onBack }) {
+  const [state, setState] = useState(savedState || BLANK)
+  const { step, type, date, description, cause, licenced, alcohol,
+          commercial, garageId, docs, lines } = state
+
+  function update(patch) {
+    setState((s) => {
+      const next = { ...s, ...patch }
+      onChange?.(next) // App.jsx persists it (localStorage, try/catch inside)
+      return next
+    })
+  }
 
   const required = REQUIRED_DOCS[type] || []
   const stepTitles = ['What happened?', 'When did it happen?', 'A few questions we ask everyone', 'Where will it be repaired?', 'Your documents', 'Repair estimate']
@@ -61,7 +67,7 @@ export default function FileClaim({ lookup, onPreview }) {
       },
       documents_submitted: docs,
       estimate: lines.filter((l) => l.item && l.amount_inr > 0),
-    })
+    }, state) // second arg: the raw filing state, for persistence
   }
 
   // The car stays visible on every step so the customer trusts the lookup.
@@ -75,22 +81,30 @@ export default function FileClaim({ lookup, onPreview }) {
     </div>
   )
 
+  // Shown once when a saved draft is restored.
+  const restored = savedState && savedState.step > 0 && (
+    <p className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800">
+      We saved your progress — carry on from where you left off.
+    </p>
+  )
+
   return (
     <Shell
       title={stepTitles[step]}
       subtitle={`Step ${step + 1} of 6 — take your time.`}
       footer={
         <div className="mt-8 space-y-3">
-          <Button onClick={() => (step === 5 ? submitDraft() : setStep(step + 1))} disabled={!canNext}>
+          <Button onClick={() => (step === 5 ? submitDraft() : update({ step: step + 1 }))} disabled={!canNext}>
             {step === 5 ? 'See my estimated payout' : 'Next'}
           </Button>
-          <Button variant="secondary" onClick={() => (step === 0 ? onBack() : setStep(step - 1))}>
+          <Button variant="secondary" onClick={() => (step === 0 ? onBack() : update({ step: step - 1 }))}>
             {step === 0 ? 'Cancel' : 'Back'}
           </Button>
         </div>
       }
     >
       {carBar}
+      {restored}
 
       {step === 0 && (
         <div className="space-y-3">
@@ -98,7 +112,7 @@ export default function FileClaim({ lookup, onPreview }) {
             If anyone is hurt, call 112 first. Your claim can wait.
           </p>
           {CLAIM_TYPES.map((t) => (
-            <Card key={t.id} selected={type === t.id} onClick={() => setType(t.id)}>
+            <Card key={t.id} selected={type === t.id} onClick={() => update({ type: t.id })}>
               <p className="font-medium">{t.label}</p>
               <p className="text-sm text-stone-500">{t.hint}</p>
             </Card>
@@ -113,7 +127,7 @@ export default function FileClaim({ lookup, onPreview }) {
             <input
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => update({ date: e.target.value })}
               className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-base focus:border-emerald-600 focus:outline-none"
             />
           </label>
@@ -121,7 +135,7 @@ export default function FileClaim({ lookup, onPreview }) {
             <span className="text-sm font-medium text-stone-700">In a few words, what happened? <span className="font-normal text-stone-400">(optional)</span></span>
             <textarea
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => update({ description: e.target.value })}
               rows={3}
               placeholder="e.g. Rear-ended at a signal"
               className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-base focus:border-emerald-600 focus:outline-none"
@@ -137,26 +151,26 @@ export default function FileClaim({ lookup, onPreview }) {
             <p className="text-sm font-medium text-stone-700">What caused the damage?</p>
             <div className="mt-2 grid grid-cols-1 gap-2">
               {CAUSES.map((c) => (
-                <Card key={c.id} selected={cause === c.id} onClick={() => setCause(c.id)}>
+                <Card key={c.id} selected={cause === c.id} onClick={() => update({ cause: c.id })}>
                   <p className="text-sm">{c.label}</p>
                 </Card>
               ))}
             </div>
           </div>
           {[
-            { q: 'Was the driver holding a valid licence?', value: licenced, set: setLicenced },
-            { q: 'Was alcohol or any substance involved?', value: alcohol, set: setAlcohol },
-            { q: 'Was the car being used for work, like as a taxi?', value: commercial, set: setCommercial },
-          ].map(({ q, value, set }) => (
-            <div key={q}>
+            { q: 'Was the driver holding a valid licence?', key: 'licenced' },
+            { q: 'Was alcohol or any substance involved?', key: 'alcohol' },
+            { q: 'Was the car being used for work, like as a taxi?', key: 'commercial' },
+          ].map(({ q, key }) => (
+            <div key={key}>
               <p className="text-sm font-medium text-stone-700">{q}</p>
               <div className="mt-2 flex gap-2">
                 {[{ label: 'Yes', v: true }, { label: 'No', v: false }].map(({ label, v }) => (
                   <button
                     key={label}
-                    onClick={() => set(v)}
+                    onClick={() => update({ [key]: v })}
                     className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
-                      value === v
+                      state[key] === v
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
                         : 'border-stone-300 bg-white text-stone-600'
                     }`}
@@ -174,7 +188,7 @@ export default function FileClaim({ lookup, onPreview }) {
         <div className="space-y-3">
           <p className="text-sm text-stone-500">Garages in {lookup.customer_city} are listed first.</p>
           {lookup.garages.map((g) => (
-            <Card key={g.garage_id} selected={garageId === g.garage_id} onClick={() => setGarageId(g.garage_id)}>
+            <Card key={g.garage_id} selected={garageId === g.garage_id} onClick={() => update({ garageId: g.garage_id })}>
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="font-medium">{g.name}</p>
@@ -199,7 +213,7 @@ export default function FileClaim({ lookup, onPreview }) {
                   type="checkbox"
                   checked={docs.includes(doc)}
                   onChange={(e) =>
-                    setDocs(e.target.checked ? [...docs, doc] : docs.filter((d) => d !== doc))}
+                    update({ docs: e.target.checked ? [...docs, doc] : docs.filter((d) => d !== doc) })}
                   className="mt-1 h-5 w-5 accent-emerald-700"
                 />
                 <span>
@@ -224,13 +238,13 @@ export default function FileClaim({ lookup, onPreview }) {
                 <input
                   placeholder="What needs fixing? e.g. Rear bumper"
                   value={line.item}
-                  onChange={(e) => setLines(lines.map((l, j) => j === i ? { ...l, item: e.target.value } : l))}
+                  onChange={(e) => update({ lines: lines.map((l, j) => j === i ? { ...l, item: e.target.value } : l) })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                 />
                 <div className="flex gap-2">
                   <select
                     value={line.part_type}
-                    onChange={(e) => setLines(lines.map((l, j) => j === i ? { ...l, part_type: e.target.value } : l))}
+                    onChange={(e) => update({ lines: lines.map((l, j) => j === i ? { ...l, part_type: e.target.value } : l) })}
                     className="rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                   >
                     {PART_TYPES.map((p) => <option key={p} value={p}>{p}</option>)}
@@ -239,14 +253,14 @@ export default function FileClaim({ lookup, onPreview }) {
                     type="number"
                     placeholder="Cost ₹"
                     value={line.amount_inr || ''}
-                    onChange={(e) => setLines(lines.map((l, j) => j === i ? { ...l, amount_inr: Number(e.target.value) } : l))}
+                    onChange={(e) => update({ lines: lines.map((l, j) => j === i ? { ...l, amount_inr: Number(e.target.value) } : l) })}
                     className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                   />
                 </div>
               </div>
             </Card>
           ))}
-          <Button variant="secondary" onClick={() => setLines([...lines, { item: '', part_type: 'plastic', amount_inr: 0 }])}>
+          <Button variant="secondary" onClick={() => update({ lines: [...lines, { item: '', part_type: 'plastic', amount_inr: 0 }] })}>
             + Add a repair line
           </Button>
           {lines.length === 0 && (

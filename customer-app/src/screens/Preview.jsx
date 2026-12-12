@@ -4,11 +4,13 @@ import Shell, { Button, Card, Error, Badge } from '../components/Shell'
 
 // Screen 3: the payout preview — "know before you claim".
 // Line by line in plain words, then the honest NCB comparison.
-export default function Preview({ lookup, onSubmitted, onBack }) {
+export default function Preview({ lookup, draft: draftProp, onSubmitted, onBack }) {
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const draft = lookup.draft
+  // Draft comes from App.jsx's persisted filing state (survives reloads);
+  // falls back to the old lookup.draft path if present.
+  const draft = draftProp || lookup.draft
 
   useEffect(() => {
     api.preview(draft).then(setResult).catch((e) => setError(e.message))

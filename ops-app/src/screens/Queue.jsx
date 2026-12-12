@@ -9,6 +9,7 @@ const FLAGS = Object.keys(FLAG_MEANING)
 // Screen 1: the queue. What needs a human first; everything else on demand.
 export default function Queue({ claims, onOpen, onRunSla, slaResult, onDismissSla }) {
   const [tab, setTab] = useState('needs')
+  const [sort, setSort] = useState('default') // follows the tab's default until toggled
   const [status, setStatus] = useState('')
   const [flag, setFlag] = useState('')
   const [type, setType] = useState('')
@@ -33,9 +34,18 @@ export default function Queue({ claims, onOpen, onRunSla, slaResult, onDismissSl
   if (network) rows = rows.filter((c) => String(c.garage_network) === network)
   if (breached) rows = rows.filter((c) => c.sla_breached)
 
-  // Breached first, then oldest — by reported_at, which the API pre-sorts.
-  rows = [...rows].sort((a, b) =>
-    Number(b.sla_breached) - Number(a.sla_breached) || a.reported_at.localeCompare(b.reported_at))
+  // Sorting depends on the tab + toggle. "Needs action" defaults to oldest
+  // waiting (most urgent on top) with SLA-breached above; the toggle also
+  // offers newest first. "All"/"auto" default to newest.
+  const isNew = (c) => Date.now() - new Date(c.reported_at) < 36e5
+  const defaultSort = tab === 'needs' ? 'oldest' : 'newest'
+  const effectiveSort = sort === 'default' ? defaultSort : sort
+  rows = [...rows].sort((a, b) => {
+    if (effectiveSort === 'oldest') {
+      return Number(b.sla_breached) - Number(a.sla_breached) || a.reported_at.localeCompare(b.reported_at)
+    }
+    return b.reported_at.localeCompare(a.reported_at)
+  })
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
@@ -100,6 +110,13 @@ export default function Queue({ claims, onOpen, onRunSla, slaResult, onDismissSl
             <input type="checkbox" checked={breached} onChange={(e) => setBreached(e.target.checked)} className="h-4 w-4 accent-slate-700" />
             SLA breached only
           </label>
+          <Field label="Sort">
+            <select value={sort} onChange={(e) => setSort(e.target.value)} className={inputCls}>
+              <option value="default">{tab === 'needs' ? 'Oldest waiting' : 'Newest first'}</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest waiting</option>
+            </select>
+          </Field>
         </div>
 
         {/* Table */}
@@ -114,7 +131,12 @@ export default function Queue({ claims, onOpen, onRunSla, slaResult, onDismissSl
           <tbody>
             {rows.map((c) => (
               <tr key={c.claim_id} className="hover:bg-white">
-                <td className="border-b border-slate-100 py-2.5 pr-3 font-medium text-slate-900">{c.claim_id}</td>
+                <td className="border-b border-slate-100 py-2.5 pr-3 font-medium text-slate-900">
+                  {c.claim_id}
+                  {isNew(c) && (
+                    <span title="Filed in the last hour" className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 align-middle">NEW</span>
+                  )}
+                </td>
                 <td className="border-b border-slate-100 py-2.5 pr-3">
                   {c.customer_first_name || '—'}
                   <span className="block text-xs text-slate-400">{c.vehicle ? `${c.vehicle.make_model} · ${c.vehicle.reg_no}` : ''}</span>

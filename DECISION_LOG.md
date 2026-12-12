@@ -8,5 +8,5 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 4. 13:08: AI's duplicate walkthrough for PC-1 compared against CL-0114, a different policy. Told it the duplicate check must filter by the same policy_no and exclude the claim itself. Using half-up rounding, because Python's round() is banker's rounding.
 5. 13:14: Engine passes 7/7. Kept it as pure functions with no LLM, so every decision can be traced to a rule ID.
 6. 13:20: Scheduled SLA runs are paused for 10 min after a reset, so the background job can't race the on-demand run-sla call the judges use.
-7. 
+7. 13:21: Level 2 complete. 7/7 practice claims, SLA run matches my hand-worked result, and a repeat run correctly returns nothing.
 8. 

@@ -6,7 +6,7 @@ a TODO. Timestamps are naive IST strings; SLA math is done in Python.
 
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -91,16 +91,20 @@ def is_sla_breach(row: sqlite3.Row, now: datetime) -> bool:
 def list_claims(
     status: str | None = None,
     flag: str | None = None,
+    policy_no: str | None = None,
     sla_breach: bool | None = None,
     sort: str = "age",
 ) -> dict:
-    """Ops queue: filter by status, flag or SLA breach; sort by claim age (default)."""
+    """Ops queue: filter by status, flag, policy or SLA breach; sort by age."""
     conn = db.get_conn()
     query = "SELECT * FROM claims"
     where, params = [], []
     if status:
         where.append("status = ?")
         params.append(status)
+    if policy_no:
+        where.append("policy_no = ?")
+        params.append(policy_no)
     if flag:
         where.append(
             "claim_id IN (SELECT claim_id FROM claim_flags WHERE flag = ?)"
@@ -122,7 +126,7 @@ def list_claims(
 
 @app.get("/api/claims/{claim_id}")
 def get_claim(claim_id: str) -> dict:
-    """Claim detail: everything in the queue row plus the audit history."""
+    """Claim detail: everything in the queue row plus audit history and outbox."""
     conn = db.get_conn()
     row = conn.execute("SELECT * FROM claims WHERE claim_id = ?", (claim_id,)).fetchone()
     if row is None:
@@ -135,8 +139,92 @@ def get_claim(claim_id: str) -> dict:
             "SELECT * FROM audit_log WHERE claim_id = ? ORDER BY at", (claim_id,)
         )
     ]
+    claim["outbox"] = [
+        {**dict(r), "payload": json.loads(r["payload_json"])}
+        for r in conn.execute(
+            "SELECT * FROM outbox WHERE claim_id = ? ORDER BY id", (claim_id,)
+        )
+    ]
     conn.close()
     return claim
+
+
+@app.post("/api/customer/lookup")
+def customer_lookup(body: dict) -> dict:
+    """Customer's first screen: prove who they are with policy + registration.
+
+    Returns their policy, vehicle, and garages — theirs first, so the
+    stressed customer sees nearby cashless options at the top.
+    """
+    if not body.get("policy_no") or not body.get("reg_no"):
+        raise HTTPException(status_code=400, detail="Please enter both your policy number and car registration.")
+    conn = db.get_conn()
+    prow = conn.execute("SELECT * FROM policies WHERE policy_no = ?",
+                        (body["policy_no"].strip(),)).fetchone()
+    if prow is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="We couldn't find that policy number. Please check it and try again.")
+    policy = dict(prow)
+    vehicle = json.loads(prow["vehicle_json"])
+    # Registration must match this policy's car (spaces, dashes and case don't matter).
+    norm = lambda s: "".join(ch for ch in s.upper() if ch.isalnum())
+    if norm(vehicle["reg_no"]) != norm(body["reg_no"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="That registration doesn't match this policy. Please double-check both.")
+    if not (prow["start_date"] <= date.today().isoformat() <= prow["end_date"]):
+        conn.close()
+        raise HTTPException(status_code=400, detail="This policy isn't active today. Please call our helpline to check your renewal.")
+    garages = conn.execute("SELECT * FROM garages ORDER BY garage_id").fetchall()
+    conn.close()
+    in_city = [dict(g) for g in garages if g["city"] == prow["city"]]
+    elsewhere = [dict(g) for g in garages if g["city"] != prow["city"]]
+    for g in in_city + elsewhere:
+        g["network"] = bool(g["network"])
+    return {
+        "policy": {
+            "policy_no": prow["policy_no"],
+            "holder_first_name": prow["holder_first_name"],
+            "idv_inr": prow["idv_inr"],
+            "start_date": prow["start_date"],
+            "end_date": prow["end_date"],
+            "zero_dep_addon": bool(prow["zero_dep_addon"]),
+            "ncb_percent": prow["ncb_percent"],
+        },
+        "vehicle": vehicle,
+        "garages": in_city + elsewhere,
+        "customer_city": prow["city"],
+    }
+
+
+@app.post("/api/claims/preview")
+async def preview_claim(request: Request) -> dict:
+    """Run the engine on a draft claim WITHOUT saving anything.
+
+    The customer sees the estimated payout before they decide to submit.
+    Same engine, same rules — just no database writes.
+    """
+    body = await request.json()
+    for field in ("policy_no", "claim_type", "incident_date", "garage_id"):
+        if not body.get(field):
+            raise HTTPException(status_code=400, detail=f"Missing field: {field}")
+    conn = db.get_conn()
+    policy, garage = load_policy_and_garage(conn, body)
+    claim = {k: body.get(k, "" if k == "description" else [])
+             for k in ("claim_type", "incident_date", "reported_at", "description",
+                       "declarations", "documents_submitted", "estimate")}
+    ctx = engine_context(conn, policy, claim, "__preview__")
+    conn.close()
+    result = engine.decide(claim, policy, garage, ctx)
+    return {
+        "status": result["status"],
+        "flags": result["flags"],
+        "estimated_payable_inr": result["estimated_payable_inr"],
+        "missing_documents": result["missing_documents"],
+        "notifications": result["notifications"],
+        "rule_id": result["rule_id"],
+        "reason": result["reason"],
+        "decision": result["decision"],
+    }
 
 
 @app.get("/api/policies/{policy_no}")
@@ -227,6 +315,41 @@ def start_sla_thread() -> None:
     _sla_thread()
 
 
+def engine_context(conn: sqlite3.Connection, policy: dict, claim: dict, claim_id: str) -> dict:
+    """Facts the engine needs from the DB: same-policy claims only, never this one."""
+    others = conn.execute(
+        "SELECT claim_id, incident_date, status FROM claims WHERE policy_no = ? AND claim_id != ?",
+        (policy["policy_no"], claim_id),
+    ).fetchall()
+    in_year = [o for o in others
+               if policy["start_date"] <= o["incident_date"] <= policy["end_date"]]
+    return {
+        "approved_count": sum(o["status"] in engine.APPROVED_STATUSES for o in in_year),
+        "has_duplicate": any(
+            o["status"] not in ("REJECTED", "AUTO_CLOSED")
+            and abs(engine.parse_date(o["incident_date"])
+                    - engine.parse_date(claim["incident_date"])).days <= 3
+            for o in others
+        ),
+    }
+
+
+def load_policy_and_garage(conn: sqlite3.Connection, body: dict):
+    """Resolve the policy (with parsed vehicle) and garage, or raise 404."""
+    prow = conn.execute("SELECT * FROM policies WHERE policy_no = ?",
+                        (body["policy_no"],)).fetchone()
+    grow = conn.execute("SELECT * FROM garages WHERE garage_id = ?",
+                        (body["garage_id"],)).fetchone()
+    if prow is None:
+        raise HTTPException(status_code=404, detail="Unknown policy_no")
+    if grow is None:
+        raise HTTPException(status_code=404, detail="Unknown garage_id")
+    policy = dict(prow)
+    policy["vehicle"] = json.loads(prow["vehicle_json"])
+    policy["zero_dep_addon"] = bool(prow["zero_dep_addon"])
+    return policy, {"garage_id": grow["garage_id"], "network": bool(grow["network"])}
+
+
 @app.post("/api/claims")
 async def create_claim(request: Request) -> dict:
     """File a new claim: run the Level 2 rules engine and persist the decision.
@@ -241,43 +364,12 @@ async def create_claim(request: Request) -> dict:
             raise HTTPException(status_code=400, detail=f"Missing field: {field}")
 
     conn = db.get_conn()
-    prow = conn.execute("SELECT * FROM policies WHERE policy_no = ?",
-                        (body["policy_no"],)).fetchone()
-    grow = conn.execute("SELECT * FROM garages WHERE garage_id = ?",
-                        (body["garage_id"],)).fetchone()
-    if prow is None:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Unknown policy_no")
-    if grow is None:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Unknown garage_id")
-
-    policy = dict(prow)
-    policy["vehicle"] = json.loads(prow["vehicle_json"])
-    policy["zero_dep_addon"] = bool(prow["zero_dep_addon"])
-    garage = {"garage_id": grow["garage_id"], "network": bool(grow["network"])}
+    policy, garage = load_policy_and_garage(conn, body)
     claim = {k: body.get(k, "" if k == "description" else [])
              for k in ("claim_type", "incident_date", "reported_at", "description",
                        "declarations", "documents_submitted", "estimate")}
     claim_id = body.get("claim_id") or next_claim_id(conn)
-
-    # Engine context from the database (claims that exist at filing time).
-    # Both look at the SAME policy only, and never this claim itself.
-    others = conn.execute(
-        "SELECT claim_id, incident_date, status FROM claims WHERE policy_no = ? AND claim_id != ?",
-        (body["policy_no"], claim_id),
-    ).fetchall()
-    in_year = [o for o in others
-               if policy["start_date"] <= o["incident_date"] <= policy["end_date"]]
-    ctx = {
-        "approved_count": sum(o["status"] in engine.APPROVED_STATUSES for o in in_year),
-        "has_duplicate": any(
-            o["status"] not in ("REJECTED", "AUTO_CLOSED")
-            and abs(engine.parse_date(o["incident_date"])
-                    - engine.parse_date(claim["incident_date"])).days <= 3
-            for o in others
-        ),
-    }
+    ctx = engine_context(conn, policy, claim, claim_id)
 
     result = engine.decide(claim, policy, garage, ctx)
     at = claim["reported_at"]  # filing time is the decision time

@@ -23,3 +23,5 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 19. 15:20: Testing the README in a fresh terminal showed npm start depended on an activated venv. The start script now calls .venv/bin/uvicorn directly.
 20. 15:26: Tested the gateway with curl. glm-5.3 returns native tool_calls, so I'm using real tool calling rather than a hand-parsed JSON loop. It's more reliable and every call is structured and loggable.
 21. 15:29: For the copilot I took the AI's critique but cut it down. Tools take IDs only (the model can't inject numbers), escalation is enforced in code rather than left to the model, and the copilot stays strictly read-only with no audit writes. Skipped snapshots for time.
+22. 15:44: Copilot verified on CL-0115 (₹21,600 matches my hand calculation). On CL-0116 it escalated after spotting a later accident claim on a stolen car, instead of guessing.
+23. 15:45: Caught the copilot citing R1 (policy not active) for a payout reason. Reasons now have to cite a clause the copilot actually fetched.

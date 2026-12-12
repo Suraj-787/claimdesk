@@ -68,6 +68,11 @@ def row_to_claim(row: sqlite3.Row, conn: sqlite3.Connection) -> dict:
         "sla_alerts_sent": row["sla_alerts_sent"],
         "last_sla_alert_at": row["last_sla_alert_at"],
         "flags": flags,
+        # Computed on the fly (B1 table minus submitted) so seed claims —
+        # which have no stored decision — still show their missing list.
+        "missing_documents": engine.missing_documents(
+            {"claim_type": row["claim_type"],
+             "documents_submitted": json.loads(row["documents_submitted_json"])}),
     }
 
 

@@ -36,7 +36,8 @@ export default function Track({ claimId, lookup, onHome }) {
     await api.customerDecision(claim.claim_id, proceed)
     setClaim(await api.claim(claimId))
   }
-  const missing = claim.decision?.missing_documents || []
+  // Computed by the backend for every claim (seeds included).
+  const missing = claim.missing_documents || []
   const payout = claim.approved_amount_inr || claim.estimated_payable_inr
 
   // Four calm stages; the current one is highlighted.

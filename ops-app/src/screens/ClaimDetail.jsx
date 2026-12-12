@@ -84,9 +84,16 @@ function DocsAndEstimate({ claim }) {
     <div className="grid grid-cols-2 gap-4">
       <Panel title="Documents">
         <ul className="space-y-1.5 text-sm">
-          {(claim.decision?.payout_breakdown ? claim.documents_submitted : claim.documents_submitted).map((d) => (
+          {claim.documents_submitted.map((d) => (
             <li key={d}>✅ {d.replaceAll('_', ' ')}</li>
           ))}
+          {/* Computed on the fly by the backend — works for seeds too. */}
+          {claim.missing_documents.map((d) => (
+            <li key={d} className="text-amber-700">⬜ {d.replaceAll('_', ' ')} <span className="text-xs text-amber-500">missing</span></li>
+          ))}
+          {claim.documents_submitted.length + claim.missing_documents.length === 0 && (
+            <li className="text-slate-400">None recorded.</li>
+          )}
         </ul>
       </Panel>
       <Panel title="Estimate">

@@ -1,0 +1,7 @@
+
+__pycache__/
+*.pyc
+backend/claimdesk.db
+.venv/
+node_modules/
+.env

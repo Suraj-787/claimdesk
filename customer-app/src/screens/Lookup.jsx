@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { api } from '../api'
-import Shell, { Button, Card, Error } from '../components/Shell'
+import Shell, { Button, Error } from '../components/Shell'
 
 // Screen 1: prove who you are. Policy number + car registration.
-// Returning customers can jump straight to an existing claim.
+// On success the home screen (or filing, for new customers) takes over —
+// the claim list itself lives in Home.jsx.
 export default function Lookup({ onFound, onTrack }) {
   const [policyNo, setPolicyNo] = useState('')
   const [regNo, setRegNo] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [myClaims, setMyClaims] = useState(null)
 
   async function find() {
     setBusy(true)
@@ -17,21 +17,8 @@ export default function Lookup({ onFound, onTrack }) {
     try {
       const data = await api.lookup(policyNo, regNo)
       const mine = await api.myClaims(data.policy.policy_no)
-      data.myClaims = mine.claims // the home screen lists these, newest first
-      setMyClaims(mine.claims)
+      data.myClaims = mine.claims // Home lists these, newest first
       onFound(data)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function trackExisting(id) {
-    setBusy(true)
-    try {
-      await api.lookup(policyNo, regNo) // still verify identity first
-      onTrack(id)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -68,20 +55,6 @@ export default function Lookup({ onFound, onTrack }) {
           {busy ? 'Checking…' : 'Continue'}
         </Button>
       </div>
-
-      {myClaims && myClaims.length > 0 && (
-        <div className="mt-8">
-          <p className="text-sm font-medium text-stone-700">Your claims on this policy</p>
-          <div className="mt-2 space-y-2">
-            {myClaims.map((c) => (
-              <Card key={c.claim_id} onClick={() => trackExisting(c.claim_id)}>
-                <p className="font-medium">{c.claim_id} · {c.claim_type}</p>
-                <p className="text-sm text-stone-500">{c.incident_date}</p>
-              </Card>
-            ))}
-          </div>
-        </div>
-      )}
     </Shell>
   )
 }

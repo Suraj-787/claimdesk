@@ -16,3 +16,4 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 12. 14:33: Root cause of the preview crash: missing fields defaulted to [] and only submit stamped reported_at. One normalize helper now feeds both preview and submit.
 13. 14:37: Verified the full loop. A ₹2,500 claim against ₹4,000 NCB triggered the advisory, the customer chose to proceed, R7 fast-tracked it, and ops sees it with the NCB_ADVISORY flag kept as history.
 14. 14:48: Testing showed returning customers couldn't reach their existing claims, because lookup went straight into filing. Added a "your claims" home screen after lookup.
+15. 14:53: Seed DOCS_PENDING claims showed no missing documents because they have no stored decision. Missing documents are now computed from B1 every time.

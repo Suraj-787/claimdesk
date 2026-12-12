@@ -133,8 +133,12 @@ def compute_flags(policy: dict, claim: dict, payout: dict, ctx: dict) -> list[st
 
 
 def missing_documents(claim: dict) -> list[str]:
-    """R3: exactly which required documents are missing, in B1-table order."""
-    required = REQUIRED_DOCS.get(claim["claim_type"], REQUIRED_DOCS["accident"])
+    """B1 required documents for this claim type, minus what was submitted.
+
+    Works for engine-decided claims AND seed claims (which have no stored
+    decision) — it's computed from the claim itself, never stored state.
+    """
+    required = REQUIRED_DOCS.get(claim.get("claim_type"), REQUIRED_DOCS["accident"])
     submitted = claim.get("documents_submitted") or []
     return [d for d in required if d not in submitted]
 

@@ -25,3 +25,13 @@ A car-insurance claims product with two separate apps that share one backend and
 - Do small steps. Don't build things I didn't ask for.
 - Tell me before you change any rule logic or my decisions above.
 - Keep code short and readable. I must explain every line in a viva.
+
+
+## PO answers (12:45)
+- Docs uploaded after filing: notify customer, NO auto re-triage; ops moves it forward.
+- Garage estimate change: recalculate payout. Ops can override payout with a mandatory note (audited).
+- Rejections stay REJECT_RECOMMENDED; ops UI shows all computed flags.
+- Total-loss candidate (not theft): estimate capped at IDV.
+- Zero-dep: count approved claims in the policy year that exist at filing time.
+- NCB advisory: proceed → R7/R8; withdraw → WITHDRAWN, payout 0 (my call).
+- SLA breach: alert at 48h, then exponential backoff (48h, 96h, 192h since last alert); escalate to claims manager after 2nd alert.

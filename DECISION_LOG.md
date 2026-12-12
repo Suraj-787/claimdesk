@@ -21,3 +21,5 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 17. 15:08: PO review: a reload mid-filing lost all answers. The draft now saves to the browser as you go, because a stressed customer on a phone shouldn't have to start over.
 18. 15:14: Run steps are npm install → npm run setup → npm start, so the judges need only 3 commands, and concurrently starts the backend and both apps together.
 19. 15:20: Testing the README in a fresh terminal showed npm start depended on an activated venv. The start script now calls .venv/bin/uvicorn directly.
+20. 15:26: Tested the gateway with curl. glm-5.3 returns native tool_calls, so I'm using real tool calling rather than a hand-parsed JSON loop. It's more reliable and every call is structured and loggable.
+21. 15:29: For the copilot I took the AI's critique but cut it down. Tools take IDs only (the model can't inject numbers), escalation is enforced in code rather than left to the model, and the copilot stays strictly read-only with no audit writes. Skipped snapshots for time.

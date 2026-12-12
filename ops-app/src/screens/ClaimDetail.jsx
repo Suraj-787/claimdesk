@@ -5,6 +5,9 @@ import { Panel, Chip, Button, Field, inputCls } from '../components/ui'
 // Screen 2 + 3: one claim. Why the engine decided what it decided, then what
 // the officer can do about it. Everything is on one scrollable page.
 export default function ClaimDetail({ claim, onBack, onChanged }) {
+  // Shared with the copilot panel: "use this draft" pre-fills the note here.
+  const [note, setNote] = useState('')
+  const [amount, setAmount] = useState('')
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
@@ -26,7 +29,12 @@ export default function ClaimDetail({ claim, onBack, onChanged }) {
           <AuditPanel claim={claim} />
         </div>
         <div className="space-y-4">
-          <ActionsPanel claim={claim} onChanged={onChanged} />
+          {['MANUAL_REVIEW', 'SENIOR_REVIEW'].includes(claim.status) && (
+            <CopilotPanel claim={claim} note={note} amount={amount}
+              setNote={setNote} setAmount={setAmount} />
+          )}
+          <ActionsPanel claim={claim} onChanged={onChanged}
+            note={note} setNote={setNote} amount={amount} setAmount={setAmount} />
         </div>
       </div>
     </div>
@@ -154,11 +162,111 @@ function AuditPanel({ claim }) {
   )
 }
 
+// Level 3B: reviewer copilot. It investigates with read-only tools and
+// recommends; the label says it plainly — AI suggestion, you decide.
+// Nothing it produces acts by itself: the draft only pre-fills the note.
+const REC_TONE = { APPROVE: 'emerald', REJECT: 'red', REQUEST_INFO: 'amber', ESCALATE: 'violet', UNAVAILABLE: 'stone' }
+const REC_LABEL = { APPROVE: 'Approve', REJECT: 'Reject', REQUEST_INFO: 'Request info', ESCALATE: 'Escalate to a human', UNAVAILABLE: 'Unavailable' }
+
+function CopilotPanel({ claim, note, amount, setNote, setAmount }) {
+  const [result, setResult] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [showTrace, setShowTrace] = useState(false)
+
+  async function ask() {
+    setBusy(true)
+    setError('')
+    setResult(null)
+    try {
+      setResult(await api.copilot(claim.claim_id))
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Panel title="AI suggestion — you decide">
+      {!result ? (
+        <div>
+          <p className="text-xs text-slate-400">
+            The copilot reads the claim, policy, history and rulebook — and recommends.
+            It can't change anything; every decision stays with you.
+          </p>
+          <Button className="mt-2 w-full" disabled={busy} onClick={ask}>
+            {busy ? 'Investigating…' : 'Ask copilot'}
+          </Button>
+          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {result.recommendation === 'UNAVAILABLE' ? (
+            <p className="text-sm text-slate-600">{result.escalated_reason}</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <Chip tone={REC_TONE[result.recommendation]}>{REC_LABEL[result.recommendation]}</Chip>
+                {result.amount != null && (
+                  <span className="text-sm font-semibold tabular-nums">{inr(result.amount)}</span>
+                )}
+              </div>
+              {result.escalated_reason && (
+                <p className="rounded-md bg-violet-50 px-2 py-1.5 text-xs text-violet-700">{result.escalated_reason}</p>
+              )}
+              <ul className="space-y-2">
+                {result.reasons.map((r, i) => (
+                  <li key={i} className="text-sm leading-snug text-slate-700">
+                    {r.text}
+                    {r.clause && <span className="ml-1.5"><Chip tone="stone">{r.clause}</Chip></span>}
+                  </li>
+                ))}
+              </ul>
+              {result.draft_message && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-2.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                    Draft message to customer — review before sending
+                  </p>
+                  <p className="mt-1 text-sm text-slate-700">{result.draft_message}</p>
+                  <Button variant="secondary" className="mt-2 w-full"
+                    onClick={() => {
+                      setNote(result.draft_message)
+                      if (result.amount != null && !amount) setAmount(String(result.amount))
+                    }}>
+                    Use this draft
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          <button className="w-full text-left text-xs text-slate-400 hover:text-slate-600"
+            onClick={() => setShowTrace(!showTrace)}>
+            {showTrace ? '▾ Hide' : '▸ Show'} tool calls ({result.steps} steps, {result.tool_calls.length} calls)
+          </button>
+          {showTrace && (
+            <ol className="max-h-72 space-y-1.5 overflow-y-auto rounded-md bg-slate-900 p-2.5">
+              {result.tool_calls.map((t, i) => (
+                <li key={i} className="text-[11px] leading-snug text-slate-300">
+                  <span className="text-emerald-400">{t.name}</span>({JSON.stringify(t.args)})
+                  <span className="block break-all text-slate-500">{t.result}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="text-[11px] text-slate-400">
+            {busy ? '' : 'Suggestion only — verify before acting.'}
+            {!busy && <button className="ml-2 underline" onClick={ask} disabled={busy}>ask again</button>}
+          </p>
+        </div>
+      )}
+    </Panel>
+  )
+}
+
 // Actions panel. REJECT_RECOMMENDED gets its own choice: confirm the
 // rejection (which tells the customer) or send it back for review.
-function ActionsPanel({ claim, onChanged }) {
-  const [note, setNote] = useState('')
-  const [amount, setAmount] = useState('')
+function ActionsPanel({ claim, onChanged, note, setNote, amount, setAmount }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 

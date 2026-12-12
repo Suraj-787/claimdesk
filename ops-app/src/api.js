@@ -19,6 +19,7 @@ export const api = {
     req(`/api/claims/${id}/status`, 'PATCH', { status, note, amount_inr, actor: ACTOR }),
   addNote: (id, note) => req(`/api/claims/${id}/notes`, 'POST', { note, actor: ACTOR }),
   overridePayout: (id, amount, note) => req(`/api/claims/${id}/payout`, 'PATCH', { amount, note, actor: ACTOR }),
+  copilot: (id) => req(`/api/claims/${id}/copilot`, 'POST', {}),
   runSla: () => req('/api/admin/run-sla', 'POST', {}),
 }
 

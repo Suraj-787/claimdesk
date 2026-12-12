@@ -341,6 +341,24 @@ def override_payout(claim_id: str, body: dict) -> dict:
     return {"claim_id": claim_id, "estimated_payable_inr": int(amount)}
 
 
+@app.post("/api/claims/{claim_id}/copilot")
+def copilot(claim_id: str) -> dict:
+    """Level 3B: the reviewer copilot. Investigates the claim with read-only
+    tools and recommends; the officer still decides. Never crashes — a missing
+    key or a dead gateway comes back as "copilot unavailable, review manually"."""
+    from . import agent  # lazy: agent imports helpers from this module
+    conn = db.get_conn()
+    row = conn.execute("SELECT status FROM claims WHERE claim_id = ?",
+                       (claim_id,)).fetchone()
+    conn.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    if row["status"] not in ("MANUAL_REVIEW", "SENIOR_REVIEW"):
+        raise HTTPException(status_code=400,
+                            detail="Copilot only reviews claims in MANUAL_REVIEW or SENIOR_REVIEW.")
+    return agent.investigate(claim_id)
+
+
 @app.post("/api/claims/{claim_id}/documents")
 def mark_documents(claim_id: str, body: dict) -> dict:
     """Customer marks documents they now have ('I've got this now').

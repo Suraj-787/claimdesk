@@ -22,7 +22,9 @@ flowchart LR
     E[Rules engine\npure Python, no LLM]
     S[SLA job\n5-min thread + on demand]
     X[(Outbox\nnotifications)]
+    A[Reviewer copilot\nLLM + read-only tools]
   end
+  A -->|reads only| E
   B --> D[(SQLite\nbackend/claimdesk.db)]
 ```
 
@@ -198,11 +200,28 @@ curl -X PATCH http://localhost:8000/api/claims/CL-0115/status -H 'Content-Type: 
 - Request body: `{"amount": 5500, "note": "post-strike labour rate", "actor": "priya"}`
 - Response: `{"claim_id", "estimated_payable_inr": 5500}`
 
-## Level 3 option chosen: 3B (reviewer copilot) — pending PO approval
+## Level 3 option chosen: 3B (reviewer copilot)
+
+### POST /api/claims/{id}/copilot
+- What it does: Level 3B reviewer copilot for claims in MANUAL_REVIEW / SENIOR_REVIEW. An LLM (`vultr/glm-5.3` via an OpenAI-compatible gateway, key in `LLM_API_KEY`) investigates the claim with **read-only tools** — `get_claim`, `get_policy`, `get_claim_history`, `calculate_payout`, `check_flags`, `get_rule_clause` — and recommends. It cannot write anything; the officer decides.
+- Grounding, enforced in code: tools take ids only (no amounts can be injected); every tool returns explicit empties (`{"claims": []}`) or `{"error": ...}`; any tool error, exhausted step budget (10 rounds), or malformed JSON after one retry → ESCALATE, never a guess; a number check flags any figure in a reason that no tool result contained.
+- Request body: `{}` · Response: `{recommendation: "APPROVE"|"REJECT"|"REQUEST_INFO"|"ESCALATE"|"UNAVAILABLE", amount, reasons: [{text, clause}], draft_message, tool_calls, steps, escalated_reason}`
+- Missing key or dead gateway → `UNAVAILABLE` with "copilot unavailable, review manually" — never a crash.
+- Example:
+```bash
+curl -X POST http://localhost:8000/api/claims/CL-0115/copilot
+```
+```json
+{"recommendation": "APPROVE", "amount": 21600,
+ "reasons": [{"text": "…payout recomputed by the engine: ₹21,600…", "clause": "R7"}, ...],
+ "draft_message": "Dear Sneha, we have good news about the claim for your Maruti Swift…",
+ "tool_calls": [{"step": 1, "name": "get_claim", "args": {"claim_id": "CL-0115"}, "result": "…"}, ...],
+ "steps": 5, "escalated_reason": null}
+```
 
 ## What's done, what isn't
 - [x] Level 1 (product note, decision log)
 - [x] Level 2 — rules engine + APIs (`python3 check_practice.py http://localhost:8000` → **7/7**), customer app, ops app
-- [ ] Level 3 (3B reviewer copilot — waiting on PO go-ahead; per plan it starts only after approval)
+- [x] Level 3 (3B reviewer copilot — PO-approved, built; strictly read-only, human decides)
 
 Out of scope by design: authentication, real document uploads (checkboxes), real SMS/email (outbox table).

@@ -48,10 +48,14 @@ export default function Preview({ lookup, onSubmitted, onBack }) {
     >
       <div className="space-y-4">
         {result.status === 'REJECT_RECOMMENDED' ? (
+          // A human confirms every rejection before the customer is told, so
+          // the preview stays neutral — same words as a manual-review claim.
           <Card>
-            <p className="font-medium text-rose-700">This claim may not be payable</p>
-            <p className="mt-1 text-sm text-stone-600">{plainReason(result.reason)}</p>
-            <p className="mt-2 text-sm text-stone-500">You can still submit it — a senior officer reviews every rejection before anything is decided.</p>
+            <p className="font-medium">Our team is reviewing your claim</p>
+            <p className="mt-1 text-sm text-stone-600">
+              Based on what you've told us, a claims officer needs to look at this one personally.
+              You can submit it now and we'll take it from here — nothing is decided yet.
+            </p>
           </Card>
         ) : (
           <Card>
@@ -111,11 +115,4 @@ export default function Preview({ lookup, onSubmitted, onBack }) {
       </div>
     </Shell>
   )
-}
-
-// The engine's reason is written for ops; translate to calm customer words.
-function plainReason(reason) {
-  if (reason.startsWith('R1')) return 'The incident date falls outside your policy period.'
-  if (reason.startsWith('R2')) return 'What happened falls under the policy\'s exclusions (for example mechanical breakdown, or no valid licence).'
-  return 'Please check the details and try again, or call our helpline.'
 }

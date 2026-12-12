@@ -4,23 +4,41 @@ import Shell, { Button, Card, Badge } from '../components/Shell'
 
 const PART_TYPES = ['metal', 'plastic', 'paint', 'glass', 'fibreglass', 'labour']
 
+// Neutral options for "what caused it" — sent as declarations.cause.
+// The engine decides what it means; the app never warns or judges.
+const CAUSES = [
+  { id: 'collision', label: 'A collision or impact' },
+  { id: 'fire', label: 'Fire' },
+  { id: 'flood', label: 'Flood or water damage' },
+  { id: 'glass', label: 'Glass only (windshield, windows)' },
+  { id: 'mechanical_breakdown', label: 'Mechanical or electrical breakdown' },
+  { id: 'wear_and_tear', label: 'Wear and tear' },
+  { id: 'other', label: 'Something else' },
+]
+
 // Screen 2: file the claim, one small step at a time.
-// Steps: what happened → when → garage → documents → estimate (optional).
+// Steps: what happened → when → circumstances → garage → documents → estimate.
 export default function FileClaim({ lookup, onPreview }) {
   const [step, setStep] = useState(0)
   const [type, setType] = useState('')
   const [date, setDate] = useState('')
   const [description, setDescription] = useState('')
+  const [cause, setCause] = useState('')
+  const [licenced, setLicenced] = useState(null)
+  const [alcohol, setAlcohol] = useState(null)
+  const [commercial, setCommercial] = useState(null)
   const [garageId, setGarageId] = useState('')
   const [docs, setDocs] = useState([]) // documents the customer HAS
   const [lines, setLines] = useState([]) // repair estimate, optional
 
   const required = REQUIRED_DOCS[type] || []
-  const stepTitles = ['What happened?', 'When did it happen?', 'Where will it be repaired?', 'Your documents', 'Repair estimate']
+  const stepTitles = ['What happened?', 'When did it happen?', 'A few questions we ask everyone', 'Where will it be repaired?', 'Your documents', 'Repair estimate']
 
+  const circumstancesDone = !!cause && licenced !== null && alcohol !== null && commercial !== null
   const canNext = [
     !!type,
     !!date,
+    circumstancesDone,
     !!garageId,
     true, // documents are optional to proceed — we tell them what's missing later
     true, // estimate is optional — the garage can add it
@@ -35,33 +53,49 @@ export default function FileClaim({ lookup, onPreview }) {
       garage_id: garageId,
       description: description || 'Filed from the customer app.',
       declarations: {
-        driver_had_valid_licence: true,
-        alcohol_involved: false,
-        commercial_use: false,
-        cause: type === 'theft' ? 'theft' : type === 'flood' ? 'flood' : type === 'glass' ? 'glass' : 'collision',
+        driver_had_valid_licence: licenced,
+        alcohol_involved: alcohol,
+        commercial_use: commercial,
+        cause,
       },
       documents_submitted: docs,
       estimate: lines.filter((l) => l.item && l.amount_inr > 0),
     })
   }
 
+  // The car stays visible on every step so the customer trusts the lookup.
+  const carBar = (
+    <div className="mb-5 flex items-center gap-3 rounded-xl bg-white border border-stone-200 px-4 py-3">
+      <span className="text-xl" aria-hidden>🚗</span>
+      <div>
+        <p className="text-sm font-medium text-stone-800">{lookup.vehicle.make_model}</p>
+        <p className="text-xs text-stone-500">{lookup.vehicle.reg_no}</p>
+      </div>
+    </div>
+  )
+
   return (
     <Shell
       title={stepTitles[step]}
-      subtitle={`Step ${step + 1} of 5 — take your time.`}
+      subtitle={`Step ${step + 1} of 6 — take your time.`}
       footer={
         <div className="mt-8 space-y-3">
-          <Button onClick={() => (step === 4 ? submitDraft() : setStep(step + 1))} disabled={!canNext}>
-            {step === 4 ? 'See my estimated payout' : 'Next'}
+          <Button onClick={() => (step === 5 ? submitDraft() : setStep(step + 1))} disabled={!canNext}>
+            {step === 5 ? 'See my estimated payout' : 'Next'}
           </Button>
-          {step > 0 && (
-            <Button variant="secondary" onClick={() => setStep(step - 1)}>Back</Button>
-          )}
+          <Button variant="secondary" onClick={() => (step === 0 ? onBack() : setStep(step - 1))}>
+            {step === 0 ? 'Cancel' : 'Back'}
+          </Button>
         </div>
       }
     >
+      {carBar}
+
       {step === 0 && (
         <div className="space-y-3">
+          <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+            If anyone is hurt, call 112 first. Your claim can wait.
+          </p>
           {CLAIM_TYPES.map((t) => (
             <Card key={t.id} selected={type === t.id} onClick={() => setType(t.id)}>
               <p className="font-medium">{t.label}</p>
@@ -96,6 +130,46 @@ export default function FileClaim({ lookup, onPreview }) {
       )}
 
       {step === 2 && (
+        <div className="space-y-5">
+          <p className="text-sm text-stone-500">We ask everyone these — they just tell us what kind of review your claim needs.</p>
+          <div>
+            <p className="text-sm font-medium text-stone-700">What caused the damage?</p>
+            <div className="mt-2 grid grid-cols-1 gap-2">
+              {CAUSES.map((c) => (
+                <Card key={c.id} selected={cause === c.id} onClick={() => setCause(c.id)}>
+                  <p className="text-sm">{c.label}</p>
+                </Card>
+              ))}
+            </div>
+          </div>
+          {[
+            { q: 'Was the driver holding a valid licence?', value: licenced, set: setLicenced },
+            { q: 'Was alcohol or any substance involved?', value: alcohol, set: setAlcohol },
+            { q: 'Was the car being used for work, like as a taxi?', value: commercial, set: setCommercial },
+          ].map(({ q, value, set }) => (
+            <div key={q}>
+              <p className="text-sm font-medium text-stone-700">{q}</p>
+              <div className="mt-2 flex gap-2">
+                {[{ label: 'Yes', v: true }, { label: 'No', v: false }].map(({ label, v }) => (
+                  <button
+                    key={label}
+                    onClick={() => set(v)}
+                    className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
+                      value === v
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-stone-300 bg-white text-stone-600'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {step === 3 && (
         <div className="space-y-3">
           <p className="text-sm text-stone-500">Garages in {lookup.customer_city} are listed first.</p>
           {lookup.garages.map((g) => (
@@ -114,7 +188,7 @@ export default function FileClaim({ lookup, onPreview }) {
         </div>
       )}
 
-      {step === 3 && (
+      {step === 4 && (
         <div className="space-y-3">
           <p className="text-sm text-stone-500">Tick what you have with you right now. Anything missing can follow later.</p>
           {required.map((doc) => (
@@ -137,7 +211,7 @@ export default function FileClaim({ lookup, onPreview }) {
         </div>
       )}
 
-      {step === 4 && (
+      {step === 5 && (
         <div className="space-y-4">
           <p className="text-sm text-stone-500">
             If your garage gave you a quote, add the lines here — it makes your estimate more accurate.

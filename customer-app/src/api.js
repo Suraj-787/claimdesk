@@ -17,6 +17,7 @@ export const api = {
   submit: (claim) => call('/api/claims', claim),
   claim: (id) => fetch(`${BASE}/api/claims/${id}`).then(r => r.json()),
   myClaims: (policy_no) => fetch(`${BASE}/api/claims?policy_no=${policy_no}`).then(r => r.json()),
+  markDocs: (id, received) => call(`/api/claims/${id}/documents`, { received }),
 }
 
 export const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')
@@ -47,15 +48,17 @@ export const CLAIM_TYPES = [
 ]
 
 // Plain words for each status, and what happens next.
+// INTERNAL NAMES NEVER SHOW. A rejection is only ever "under review" here:
+// per the rules, a human confirms every rejection before the customer is told.
 export const STATUS_COPY = {
   DOCS_PENDING: { now: 'Waiting for your documents', next: 'Once your documents are in, our team checks the claim and decides.' },
-  MANUAL_REVIEW: { now: 'A claims officer is reviewing it', next: 'We\'ll update you as soon as there\'s a decision — usually within 2 working days.' },
-  SENIOR_REVIEW: { now: 'A senior officer is reviewing it', next: 'Higher-value claims get a second pair of eyes. We\'ll keep you posted.' },
+  MANUAL_REVIEW: { now: 'Our team is reviewing your claim', next: 'We\'ll update you as soon as there\'s a decision — usually within 2 working days.' },
+  SENIOR_REVIEW: { now: 'Our team is reviewing your claim', next: 'We\'ll update you as soon as there\'s a decision — usually within 2 working days.' },
+  REJECT_RECOMMENDED: { now: 'Our team is reviewing your claim', next: 'A senior officer personally reviews claims like this. Nothing is decided yet.' },
   CUSTOMER_CONFIRMATION_PENDING: { now: 'Your decision is needed', next: 'Open your messages below — you decide whether to go ahead with this claim.' },
   FAST_TRACK_APPROVED: { now: 'Approved', next: 'Your garage can start the repair. Payment goes directly to network garages.' },
   APPROVED: { now: 'Approved', next: 'Your garage can start the repair. Payment goes directly to network garages.' },
   SETTLED: { now: 'Settled', next: 'This claim is complete. The payment has been made.' },
-  REJECT_RECOMMENDED: { now: 'Under review', next: 'A senior officer reviews every rejection before we inform you. Nothing is decided yet.' },
   AUTO_CLOSED: { now: 'Closed', next: 'The claim was closed because documents didn\'t arrive in time. You can call us to reopen it.' },
   WITHDRAWN: { now: 'Withdrawn', next: 'You chose not to go ahead. Your no-claim bonus is safe.' },
 }

@@ -149,6 +149,37 @@ def get_claim(claim_id: str) -> dict:
     return claim
 
 
+@app.post("/api/claims/{claim_id}/documents")
+def mark_documents(claim_id: str, body: dict) -> dict:
+    """Customer marks documents they now have ('I've got this now').
+
+    Per PO: acknowledge receipt to the customer and log it — but NO re-triage.
+    The claim keeps its status; a claims handler moves it forward.
+    """
+    received = body.get("received") or []
+    if not received:
+        raise HTTPException(status_code=400, detail="No documents were marked as received.")
+    conn = db.get_conn()
+    row = conn.execute("SELECT documents_submitted_json, status FROM claims WHERE claim_id = ?",
+                       (claim_id,)).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Claim not found")
+    have = json.loads(row["documents_submitted_json"])
+    added = [d for d in received if d not in have]
+    if added:
+        at = datetime.now().isoformat(timespec="seconds")
+        conn.execute("UPDATE claims SET documents_submitted_json = ? WHERE claim_id = ?",
+                     (json.dumps(have + added), claim_id))
+        # Per PO: acknowledge + log, but NO re-triage — ops moves it forward.
+        _outbox(conn, claim_id, "customer", "DOCS_RECEIVED", {"documents": added}, at)
+        _audit(conn, claim_id, "customer", "DOCS_RECEIVED",
+               f"Customer confirmed: {', '.join(added)} received (no re-triage)", at)
+    conn.commit()
+    conn.close()
+    return {"received": added, "status": row["status"]}
+
+
 @app.post("/api/customer/lookup")
 def customer_lookup(body: dict) -> dict:
     """Customer's first screen: prove who they are with policy + registration.
@@ -400,14 +431,9 @@ async def create_claim(request: Request) -> dict:
            ) for t in result["notifications"][1:]],
     ]
     for role, template, payload in payloads:
-        conn.execute(
-            "INSERT INTO outbox (claim_id, to_role, template, payload_json, created_at) VALUES (?,?,?,?,?)",
-            (claim_id, role, template, json.dumps(payload), at),
-        )
-    conn.execute(
-        "INSERT INTO audit_log (claim_id, actor, action, from_status, to_status, note, at) VALUES (?,?,?,?,?,?,?)",
-        (claim_id, "engine", "DECISION", None, result["status"], result["reason"], at),
-    )
+        _outbox(conn, claim_id, role, template, payload, at)
+    _audit(conn, claim_id, "engine", "DECISION", result["reason"], at,
+           to_status=result["status"])
     conn.commit()
     conn.close()
 
@@ -421,6 +447,21 @@ async def create_claim(request: Request) -> dict:
         "rule_id": result["rule_id"],
         "reason": result["reason"],
     }
+
+
+def _outbox(conn, claim_id: str, to_role: str, template: str, payload: dict, at: str) -> None:
+    conn.execute(
+        "INSERT INTO outbox (claim_id, to_role, template, payload_json, created_at) VALUES (?,?,?,?,?)",
+        (claim_id, to_role, template, json.dumps(payload), at),
+    )
+
+
+def _audit(conn, claim_id: str, actor: str, action: str, note: str, at: str,
+           from_status: str | None = None, to_status: str | None = None) -> None:
+    conn.execute(
+        "INSERT INTO audit_log (claim_id, actor, action, from_status, to_status, note, at) VALUES (?,?,?,?,?,?,?)",
+        (claim_id, actor, action, from_status, to_status, note, at),
+    )
 
 
 def next_claim_id(conn: sqlite3.Connection) -> str:

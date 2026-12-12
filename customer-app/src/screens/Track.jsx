@@ -5,14 +5,26 @@ import Shell, { Button, Card, Badge } from '../components/Shell'
 // Screen 4: track the claim — timeline, what we need, what's next, messages.
 export default function Track({ claimId, lookup, onHome }) {
   const [claim, setClaim] = useState(null)
+  const [confirming, setConfirming] = useState(null)
 
   useEffect(() => {
     api.claim(claimId).then(setClaim)
   }, [claimId])
 
+  async function confirmDoc(doc) {
+    setConfirming(doc)
+    try {
+      await api.markDocs(claimId, [doc])
+      setClaim(await api.claim(claimId)) // refresh: doc leaves "missing"
+    } finally {
+      setConfirming(null)
+    }
+  }
+
   if (!claim) return <Shell title="Loading your claim…"><p className="text-sm text-stone-500">One moment.</p></Shell>
 
-  const copy = STATUS_COPY[claim.status] || { now: claim.status, next: '' }
+  // Fallback copy keeps internal status names from ever reaching the customer.
+  const copy = STATUS_COPY[claim.status] || { now: 'Our team is reviewing your claim', next: 'We\'ll update you as soon as there\'s a decision.' }
   const missing = claim.decision?.missing_documents || []
   const payout = claim.approved_amount_inr || claim.estimated_payable_inr
 
@@ -20,7 +32,9 @@ export default function Track({ claimId, lookup, onHome }) {
   const stages = [
     { label: 'Filed', done: true },
     { label: 'Being checked', done: !['DOCS_PENDING'].includes(claim.status) },
-    { label: 'Decision', done: ['FAST_TRACK_APPROVED', 'APPROVED', 'SETTLED', 'REJECT_RECOMMENDED', 'AUTO_CLOSED', 'WITHDRAWN'].includes(claim.status) },
+    // REJECT_RECOMMENDED is NOT an end state for the customer: a human still
+    // has to confirm it, so the "Decision" stage only lights up for real outcomes.
+    { label: 'Decision', done: ['FAST_TRACK_APPROVED', 'APPROVED', 'SETTLED', 'AUTO_CLOSED', 'WITHDRAWN'].includes(claim.status) },
     { label: 'Money paid', done: ['SETTLED'].includes(claim.status) },
   ]
 
@@ -45,17 +59,31 @@ export default function Track({ claimId, lookup, onHome }) {
           {copy.next && <p className="mt-1 text-sm leading-relaxed text-stone-600">{copy.next}</p>}
         </Card>
 
-        {/* What we need from you */}
+        {/* What we need from you — tick off as they find each document.
+            Per PO: this acknowledges receipt and logs it, but does NOT
+            re-triage; the status stays until a claims handler moves it. */}
         {claim.status === 'DOCS_PENDING' && missing.length > 0 && (
           <Card>
             <p className="font-medium">What we need from you</p>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-stone-600">
-              {missing.map((doc) => <li key={doc}>{doc.replaceAll('_', ' ').toLowerCase()}</li>)}
-            </ul>
+            <div className="mt-3 space-y-2">
+              {missing.map((doc) => (
+                <label key={doc} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2.5">
+                  <span className="text-sm text-stone-700">{doc.replaceAll('_', ' ').toLowerCase()}</span>
+                  <button
+                    onClick={() => confirmDoc(doc)}
+                    disabled={confirming === doc}
+                    className="rounded-lg border border-emerald-600 px-3 py-1.5 text-xs font-medium text-emerald-700 active:bg-emerald-50 disabled:opacity-50"
+                  >
+                    {confirming === doc ? 'Saving…' : "I've got this now"}
+                  </button>
+                </label>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-stone-400">Tick these off as you find them — your claim is already lodged.</p>
           </Card>
         )}
 
-        {/* Decision so far */}
+        {/* Decision so far — never shown while a rejection is only recommended */}
         {payout != null && !['REJECT_RECOMMENDED'].includes(claim.status) && (
           <Card>
             <p className="text-sm text-stone-500">Estimated payout so far</p>
@@ -93,6 +121,7 @@ function Message({ msg }) {
   const copy = {
     ACK: `We've received your claim and it's in our system. Reference: your claim number.`,
     DOCS_MISSING: `We still need: ${msg.payload.missing_documents?.join(', ').toLowerCase() || 'some documents'}. You can share them whenever you're ready.`,
+    DOCS_RECEIVED: `Thanks — we've noted that you have: ${msg.payload.documents?.join(', ').toLowerCase() || 'your documents'}. Our team will pick it up from here.`,
     APPROVED: `Good news — your claim is approved for ${inr(msg.payload.amount_inr)}. Your garage can start the repair.`,
     NCB_ADVISORY: `This claim pays ${inr(msg.payload.payout_inr)}, but claiming would reset your no-claim discount worth ${inr(msg.payload.ncb_at_stake_inr)}. Tell us whether to go ahead.`,
     REMINDER: `A gentle reminder: your documents are still pending on this claim.`,

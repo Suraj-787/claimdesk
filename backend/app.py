@@ -116,12 +116,35 @@ def list_claims(
     rows = conn.execute(query, params).fetchall()
 
     now = now_ist()
+    # Two queue signals computed, not stored:
+    # - sla_breached: 48h+ in MANUAL/SENIOR_REVIEW (S3, stays until acted on)
+    # - docs_received: customer ticked a document since filing (audit trail)
     breaches = {r["claim_id"]: is_sla_breach(r, now) for r in rows}
-    claims = [c for c in (row_to_claim(r, conn) for r in rows)]
+    received = {r["claim_id"] for r in conn.execute(
+        "SELECT DISTINCT claim_id FROM audit_log WHERE action = 'DOCS_RECEIVED'")}
+    claims = [enrich_for_ops(conn, row_to_claim(r, conn)) for r in rows]
+    for c in claims:
+        c["sla_breached"] = breaches[c["claim_id"]]
+        c["docs_received"] = c["claim_id"] in received
     if sla_breach is not None:
         claims = [c for c in claims if breaches[c["claim_id"]] == sla_breach]
     conn.close()
     return {"claims": claims}
+
+
+def enrich_for_ops(conn: sqlite3.Connection, claim: dict) -> dict:
+    """Queue/detail extras: who, what car, which garage — joined, not stored."""
+    p = conn.execute("SELECT holder_first_name, vehicle_json FROM policies WHERE policy_no = ?",
+                     (claim["policy_no"],)).fetchone()
+    g = conn.execute("SELECT name, network FROM garages WHERE garage_id = ?",
+                     (claim["garage_id"],)).fetchone()
+    if p:
+        claim["customer_first_name"] = p["holder_first_name"]
+        claim["vehicle"] = json.loads(p["vehicle_json"])
+    if g:
+        claim["garage_name"] = g["name"]
+        claim["garage_network"] = bool(g["network"])
+    return claim
 
 
 @app.get("/api/claims/{claim_id}")
@@ -132,7 +155,7 @@ def get_claim(claim_id: str) -> dict:
     if row is None:
         conn.close()
         raise HTTPException(status_code=404, detail="Claim not found")
-    claim = row_to_claim(row, conn)
+    claim = enrich_for_ops(conn, row_to_claim(row, conn))
     claim["audit_log"] = [
         dict(r)
         for r in conn.execute(
@@ -147,6 +170,101 @@ def get_claim(claim_id: str) -> dict:
     ]
     conn.close()
     return claim
+
+
+@app.patch("/api/claims/{claim_id}/status")
+def update_status(claim_id: str, body: dict) -> dict:
+    """Ops action: move a claim's status.
+
+    - A note is REQUIRED when rejecting (the customer may see it later).
+    - Confirming a REJECT_RECOMMENDED as REJECTED is what finally tells the
+      customer — the engine never notifies on its own (B4).
+    - Approving with an amount stores approved_amount_inr and sends APPROVED.
+    - Every change lands in the audit log with who, from, to and why.
+    """
+    new_status = body.get("status")
+    note = (body.get("note") or "").strip()
+    actor = body.get("actor") or "ops"
+    if not new_status:
+        raise HTTPException(status_code=400, detail="Missing status.")
+    if new_status == "REJECTED" and not note:
+        raise HTTPException(status_code=400, detail="A note is required when rejecting a claim.")
+
+    conn = db.get_conn()
+    row = conn.execute("SELECT status FROM claims WHERE claim_id = ?", (claim_id,)).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Claim not found")
+    old_status = row["status"]
+    at = datetime.now().isoformat(timespec="seconds")
+
+    conn.execute("UPDATE claims SET status = ?, status_updated_at = ? WHERE claim_id = ?",
+                 (new_status, at, claim_id))
+
+    # Approving with a payout amount also locks the approved amount in.
+    amount = body.get("amount_inr")
+    notifications = []
+    if new_status in ("APPROVED", "FAST_TRACK_APPROVED") and amount is not None:
+        conn.execute("UPDATE claims SET approved_amount_inr = ? WHERE claim_id = ?",
+                     (int(amount), claim_id))
+        _outbox(conn, claim_id, "customer", "APPROVED", {"amount_inr": int(amount)}, at)
+        notifications.append("APPROVED")
+    if old_status == "REJECT_RECOMMENDED" and new_status == "REJECTED":
+        # The human confirmation is what sends the rejection message (B4).
+        _outbox(conn, claim_id, "customer", "REJECTED", {"note": note}, at)
+        notifications.append("REJECTED")
+
+    _audit(conn, claim_id, f"ops:{actor}", "STATUS_CHANGE", note or f"{old_status} → {new_status}",
+           at, from_status=old_status, to_status=new_status)
+    conn.commit()
+    conn.close()
+    return {"claim_id": claim_id, "from_status": old_status, "status": new_status,
+            "notifications": notifications}
+
+
+@app.post("/api/claims/{claim_id}/notes")
+def add_note(claim_id: str, body: dict) -> dict:
+    """Ops action: add a note. Notes are audit-only; they never move the status."""
+    note = (body.get("note") or "").strip()
+    if not note:
+        raise HTTPException(status_code=400, detail="Note cannot be empty.")
+    conn = db.get_conn()
+    if conn.execute("SELECT 1 FROM claims WHERE claim_id = ?", (claim_id,)).fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Claim not found")
+    at = datetime.now().isoformat(timespec="seconds")
+    _audit(conn, claim_id, f"ops:{body.get('actor') or 'ops'}", "NOTE", note, at)
+    conn.commit()
+    conn.close()
+    return {"claim_id": claim_id, "at": at}
+
+
+@app.patch("/api/claims/{claim_id}/payout")
+def override_payout(claim_id: str, body: dict) -> dict:
+    """Ops action: override the estimated payout. Per PO the note is mandatory
+    and the override is audited — the 'why' must outlive the person who typed it."""
+    amount = body.get("amount")
+    note = (body.get("note") or "").strip()
+    if amount is None:
+        raise HTTPException(status_code=400, detail="Missing amount.")
+    if not note:
+        raise HTTPException(status_code=400, detail="A note is mandatory when overriding a payout.")
+    conn = db.get_conn()
+    row = conn.execute("SELECT estimated_payable_inr FROM claims WHERE claim_id = ?",
+                       (claim_id,)).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Claim not found")
+    at = datetime.now().isoformat(timespec="seconds")
+    old = row["estimated_payable_inr"]
+    old_s = f"₹{old:,}" if old is not None else "no estimate (seed claim)"
+    conn.execute("UPDATE claims SET estimated_payable_inr = ? WHERE claim_id = ?",
+                 (int(amount), claim_id))
+    _audit(conn, claim_id, f"ops:{body.get('actor') or 'ops'}", "PAYOUT_OVERRIDE",
+           f"Payout override: {old_s} → ₹{int(amount):,}. {note}", at)
+    conn.commit()
+    conn.close()
+    return {"claim_id": claim_id, "estimated_payable_inr": int(amount)}
 
 
 @app.post("/api/claims/{claim_id}/documents")

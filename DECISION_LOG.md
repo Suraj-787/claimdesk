@@ -9,4 +9,7 @@ Format: `HH:MM: I chose X over Y because Z.` Add a line whenever you make a real
 5. 13:14: Engine passes 7/7. Kept it as pure functions with no LLM, so every decision can be traced to a rule ID.
 6. 13:20: Scheduled SLA runs are paused for 10 min after a reset, so the background job can't race the on-demand run-sla call the judges use.
 7. 13:21: Level 2 complete. 7/7 practice claims, SLA run matches my hand-worked result, and a repeat run correctly returns nothing.
-8. 
+8. 14:05: The customer never sees REJECT_RECOMMENDED. It shows as "under review", because B4 says a human confirms rejections before the customer is told.
+9. 14:06: Added a declarations step with neutral wording ("we ask everyone this"). Without it, exclusions could never trigger from the app.
+10. 14:17: Found the NCB card leaking a rejection (₹0 payout) to the customer. It now shows only when R6 actually fires. Fixed timestamps from UTC to IST.
+11. 
